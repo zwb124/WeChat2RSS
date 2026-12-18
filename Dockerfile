@@ -16,7 +16,8 @@ WORKDIR /usr/src
 RUN git clone --depth 1 --branch "${WEWE_RSS_VERSION}" https://github.com/cooderl/wewe-rss.git app
 WORKDIR /usr/src/app
 COPY patches/direct-weread-auth.patch /tmp/direct-weread-auth.patch
-RUN patch -p1 < /tmp/direct-weread-auth.patch
+COPY patches/direct-weread-login-poll.patch /tmp/direct-weread-login-poll.patch
+RUN patch -p1 < /tmp/direct-weread-auth.patch && patch -p1 < /tmp/direct-weread-login-poll.patch
 
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store pnpm install --frozen-lockfile
 RUN pnpm run -r build
