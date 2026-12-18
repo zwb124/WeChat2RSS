@@ -131,7 +131,16 @@ function decodeBiz(value) {
   return '';
 }
 async function getMpInfo(articleUrl, cookie, accountId) {
-  const page = await fetch(articleUrl, { headers: { 'User-Agent': UA }, redirect: 'follow' });
+  let parsedUrl;
+  try { parsedUrl = new URL(articleUrl); } catch { throw new Error('公众号文章链接格式不正确'); }
+  if (parsedUrl.protocol !== 'https:' || parsedUrl.hostname !== 'mp.weixin.qq.com' || !parsedUrl.pathname.startsWith('/s')) {
+    throw new Error('只支持 https://mp.weixin.qq.com/s/... 格式的公众号文章链接');
+  }
+  const page = await fetch(parsedUrl, { headers: { 'User-Agent': UA }, redirect: 'follow' });
+  const finalUrl = new URL(page.url || parsedUrl.href);
+  if (finalUrl.protocol !== 'https:' || finalUrl.hostname !== 'mp.weixin.qq.com') {
+    throw new Error('公众号文章链接跳转到了不受支持的域名');
+  }
   if (!page.ok) throw new Error('无法读取公众号文章链接（HTTP ' + page.status + '）');
   const html = await page.text();
   let biz = '';
