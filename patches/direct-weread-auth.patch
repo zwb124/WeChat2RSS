@@ -1,0 +1,24 @@
+diff --git a/apps/server/src/trpc/trpc.service.ts b/apps/server/src/trpc/trpc.service.ts
+--- a/apps/server/src/trpc/trpc.service.ts
++++ b/apps/server/src/trpc/trpc.service.ts
+@@ -48,8 +48,19 @@ export class TrpcService {
+     this.request = Axios.create({ baseURL: url, timeout: 15 * 1e3 });
+ 
+     this.request.interceptors.response.use(
+-      (response) => {
++      async (response) => {
++        // Persist the refreshed WeRead Cookie returned by the local bridge.
++        const accountId = (response.config.headers as any)?.xid;
++        const refreshedCookie = response.headers['x-wechat2rss-cookie'];
++        if (accountId && refreshedCookie) {
++          try {
++            await this.prismaService.account.update({
++              where: { id: String(accountId) },
++              data: { token: decodeURIComponent(String(refreshedCookie)) },
++            });
++          } catch (error) {
++            this.logger.error('保存自动续期后的微信读书 Cookie 失败', error);
++          }
++        }
+         return response;
+       },
