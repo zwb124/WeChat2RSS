@@ -11,14 +11,47 @@ RUN npm install --global pnpm@8.15.4
 
 FROM base AS build
 ARG WEWE_RSS_VERSION
-RUN apk add --no-cache git patch
+RUN apk add --no-cache git
 WORKDIR /usr/src
 RUN git clone --depth 1 --branch "${WEWE_RSS_VERSION}" https://github.com/cooderl/wewe-rss.git app
 WORKDIR /usr/src/app
-COPY patches/direct-weread-auth.patch /tmp/direct-weread-auth.patch
-COPY patches/direct-weread-login-poll.patch /tmp/direct-weread-login-poll.patch
-RUN patch -p1 < /tmp/direct-weread-auth.patch && patch -p1 < /tmp/direct-weread-login-poll.patch
-
+RUN node --input-type=module -e '
+import fs from "node:fs";
+const trpc = "apps/server/src/trpc/trpc.service.ts";
+let s = fs.readFileSync(trpc, "utf8");
+const oldInterceptor = `    this.request.interceptors.response.use(
+      (response) => {
+        return response;
+      },`;
+const newInterceptor = `    this.request.interceptors.response.use(
+      async (response) => {
+        // Persist the refreshed WeRead Cookie returned by the local bridge.
+        const accountId = (response.config.headers as any)?.xid;
+        const refreshedCookie = response.headers["x-wechat2rss-cookie"];
+        if (accountId && refreshedCookie) {
+          try {
+            await this.prismaService.account.update({
+              where: { id: String(accountId) },
+              data: { token: decodeURIComponent(String(refreshedCookie)) },
+            });
+          } catch (error) {
+            this.logger.error("保存自动续期后的微信读书 Cookie 失败", error);
+          }
+        }
+        return response;
+      },`;
+if (!s.includes(oldInterceptor)) throw new Error("Could not locate expected TrpcService response interceptor");
+fs.writeFileSync(trpc, s.replace(oldInterceptor, newInterceptor));
+const page = "apps/web/src/pages/accounts/index.tsx";
+s = fs.readFileSync(page, "utf8");
+const oldPoll = `      refetchIntervalInBackground: false,
+      enabled: !!loginData?.uuid,`;
+const newPoll = `      refetchIntervalInBackground: false,
+      enabled: !!loginData?.uuid,
+      refetchInterval: (data) => (data?.vid && data?.token) || data?.message ? false : 2000,`;
+if (!s.includes(oldPoll)) throw new Error("Could not locate expected login polling options");
+fs.writeFileSync(page, s.replace(oldPoll, newPoll));
+'
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store pnpm install --frozen-lockfile
 RUN pnpm run -r build
 RUN pnpm deploy --filter=server --prod /app-sqlite
