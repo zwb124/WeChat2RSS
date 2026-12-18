@@ -41,7 +41,7 @@ RUN apk add --no-cache tzdata && mkdir -p /app/data
 COPY --from=build /app-sqlite /app
 COPY platform-bridge.mjs /opt/wechat2rss/platform-bridge.mjs
 COPY start.sh /app/start.sh
-RUN chmod +x ./docker-bootstrap.sh ./start.sh
+RUN chmod +x ./docker-bootstrap.sh ./start.sh && node --check /opt/wechat2rss/platform-bridge.mjs
 
 EXPOSE 4000
 VOLUME ["/app/data"]
