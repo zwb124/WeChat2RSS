@@ -1,7 +1,7 @@
 diff --git a/apps/web/src/pages/accounts/index.tsx b/apps/web/src/pages/accounts/index.tsx
 --- a/apps/web/src/pages/accounts/index.tsx
 +++ b/apps/web/src/pages/accounts/index.tsx
-@@ -53,6 +53,7 @@
+@@ -54,6 +54,7 @@
      {
        refetchIntervalInBackground: false,
        enabled: !!loginData?.uuid,
