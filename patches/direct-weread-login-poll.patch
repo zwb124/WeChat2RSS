@@ -1,0 +1,11 @@
+diff --git a/apps/web/src/pages/accounts/index.tsx b/apps/web/src/pages/accounts/index.tsx
+--- a/apps/web/src/pages/accounts/index.tsx
++++ b/apps/web/src/pages/accounts/index.tsx
+@@ -53,6 +53,7 @@
+     {
+       refetchIntervalInBackground: false,
+       enabled: !!loginData?.uuid,
++      refetchInterval: (data) => (data?.vid && data?.token) || data?.message ? false : 2000,
+       async onSuccess(data) {
+         if (data.vid && data.token) {
+           const name = data.username!;
