@@ -7,7 +7,7 @@ ARG WEWE_RSS_VERSION=v2.6.1
 FROM node:20.16.0-alpine AS base
 ENV PNPM_HOME="/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
-RUN npm install --global pnpm
+RUN npm install --global pnpm@8.15.4
 
 FROM base AS build
 ARG WEWE_RSS_VERSION
