@@ -11,10 +11,12 @@ RUN npm install --global pnpm
 
 FROM base AS build
 ARG WEWE_RSS_VERSION
-RUN apk add --no-cache git
+RUN apk add --no-cache git patch
 WORKDIR /usr/src
 RUN git clone --depth 1 --branch "${WEWE_RSS_VERSION}" https://github.com/cooderl/wewe-rss.git app
 WORKDIR /usr/src/app
+COPY patches/direct-weread-auth.patch /tmp/direct-weread-auth.patch
+RUN patch -p1 < /tmp/direct-weread-auth.patch
 
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store pnpm install --frozen-lockfile
 RUN pnpm run -r build
@@ -29,6 +31,7 @@ ENV NODE_ENV=production \
     SERVER_ORIGIN_URL="" \
     MAX_REQUEST_PER_MINUTE=60 \
     AUTH_CODE="" \
+    PLATFORM_URL="http://127.0.0.1:4100" \
     DATABASE_URL="file:../data/wewe-rss.db" \
     DATABASE_TYPE=sqlite \
     FEED_MODE=fulltext \
@@ -36,8 +39,10 @@ ENV NODE_ENV=production \
 
 RUN apk add --no-cache tzdata && mkdir -p /app/data
 COPY --from=build /app-sqlite /app
-RUN chmod +x ./docker-bootstrap.sh
+COPY platform-bridge.mjs /opt/wechat2rss/platform-bridge.mjs
+COPY start.sh /app/start.sh
+RUN chmod +x ./docker-bootstrap.sh ./start.sh
 
 EXPOSE 4000
 VOLUME ["/app/data"]
-CMD ["./docker-bootstrap.sh"]
+CMD ["./start.sh"]
