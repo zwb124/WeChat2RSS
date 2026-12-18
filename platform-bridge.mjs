@@ -1,0 +1,288 @@
+#!/usr/bin/env node
+import http from 'node:http';
+import { URL } from 'node:url';
+import { randomUUID } from 'node:crypto';
+
+const HOST = process.env.BRIDGE_HOST || '127.0.0.1';
+const PORT = Number(process.env.BRIDGE_PORT || 4100);
+const BASE = 'https://weread.qq.com';
+const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+const loginSessions = new Map();
+const renewTimes = new Map();
+const accountLocks = new Map();
+
+function headers(cookie) {
+  return {
+    'User-Agent': UA,
+    Accept: 'application/json, text/plain, */*',
+    'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+    Origin: BASE,
+    Referer: BASE + '/',
+    ...(cookie ? { Cookie: cookie } : {}),
+  };
+}
+function cookieString(jar) {
+  return Array.from(jar.entries()).map(([k, v]) => k + '=' + v).join('; ');
+}
+function jarFromString(value) {
+  const jar = new Map();
+  for (const part of String(value || '').split(';')) {
+    const item = part.trim();
+    const i = item.indexOf('=');
+    if (i > 0) jar.set(item.slice(0, i).trim(), item.slice(i + 1).trim());
+  }
+  return jar;
+}
+function setCookiesFromResponse(jar, response) {
+  const values = typeof response.headers.getSetCookie === 'function'
+    ? response.headers.getSetCookie()
+    : [response.headers.get('set-cookie')].filter(Boolean);
+  for (const line of values) {
+    const pair = String(line).split(';', 1)[0];
+    const at = pair.indexOf('=');
+    if (at > 0) jar.set(pair.slice(0, at).trim(), pair.slice(at + 1).trim());
+  }
+}
+async function request(url, options, jar, timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs || 25000);
+  try {
+    const response = await fetch(url, {
+      ...(options || {}),
+      headers: { ...headers(jar ? cookieString(jar) : ''), ...((options || {}).headers || {}) },
+      signal: controller.signal,
+      redirect: 'follow',
+    });
+    if (jar) setCookiesFromResponse(jar, response);
+    return response;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function jsonResponse(response) {
+  const text = await response.text();
+  let data;
+  try { data = JSON.parse(text); }
+  catch { throw new Error('微信读书返回非 JSON（HTTP ' + response.status + '）'); }
+  const code = Number(data && (data.errCode ?? data.errcode) || 0);
+  if (!response.ok || code !== 0) {
+    const error = new Error((data && (data.errMsg || data.errmsg)) || ('微信读书请求失败（HTTP ' + response.status + '，错误码 ' + code + '）'));
+    error.status = response.status;
+    error.wereadCode = code;
+    throw error;
+  }
+  return data;
+}
+async function renewJar(jar) {
+  const response = await request(BASE + '/web/login/renewal', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json;charset=UTF-8' },
+    body: JSON.stringify({ rq: '%2Fweb%2Fbook%2Fread', ql: true }),
+  }, jar);
+  const body = await response.text();
+  if (!response.ok) throw new Error('Cookie 续期失败（HTTP ' + response.status + '）');
+  let data = {};
+  try { data = JSON.parse(body); } catch {}
+  const code = Number(data && (data.errCode ?? data.errcode) || 0);
+  if (code !== 0) throw new Error((data && (data.errMsg || data.errmsg)) || '微信读书拒绝续期 Cookie');
+  return cookieString(jar);
+}
+async function verifyJar(jar) {
+  const response = await request(BASE + '/web/shelf/sync?userVid=&synckey=0', {}, jar);
+  const data = await jsonResponse(response);
+  return !!data && typeof data === 'object';
+}
+async function refreshAccountCookie(cookie, accountId) {
+  const now = Date.now();
+  if (now - (renewTimes.get(accountId) || 0) < 35 * 60 * 1000) return cookie;
+  if (accountLocks.has(accountId)) return accountLocks.get(accountId);
+  const task = (async () => {
+    const jar = jarFromString(cookie);
+    if (!jar.has('wr_vid') || !jar.has('wr_rt')) {
+      throw new Error('账号 Cookie 缺少 wr_vid 或 wr_rt，无法自动续期，请重新扫码登录');
+    }
+    await renewJar(jar);
+    await verifyJar(jar);
+    renewTimes.set(accountId, Date.now());
+    return cookieString(jar);
+  })();
+  accountLocks.set(accountId, task);
+  try { return await task; }
+  finally { accountLocks.delete(accountId); }
+}
+function meta(html, wanted) {
+  const tags = html.match(/<meta\b[^>]*>/gi) || [];
+  for (const tag of tags) {
+    const key = (tag.match(/(?:property|name)=["']([^"']+)["']/i) || [])[1] || '';
+    if (key.toLowerCase() !== wanted.toLowerCase()) continue;
+    const value = (tag.match(/content=["']([^"']*)["']/i) || [])[1] || '';
+    return value.replace(/&amp;/g, '&').replace(/&quot;/g, '"');
+  }
+  return '';
+}
+function decodeBiz(value) {
+  const candidates = [value, String(value || '').replace(/-/g, '+').replace(/_/g, '/')];
+  for (const candidate of candidates) {
+    try {
+      const decoded = Buffer.from(candidate, 'base64').toString('utf8').replace(/\0/g, '').trim();
+      if (/^\d+$/.test(decoded)) return decoded;
+    } catch {}
+  }
+  return '';
+}
+async function getMpInfo(articleUrl, cookie, accountId) {
+  const page = await fetch(articleUrl, { headers: { 'User-Agent': UA }, redirect: 'follow' });
+  if (!page.ok) throw new Error('无法读取公众号文章链接（HTTP ' + page.status + '）');
+  const html = await page.text();
+  let biz = '';
+  try { biz = new URL(page.url || articleUrl).searchParams.get('__biz') || ''; } catch {}
+  if (!biz) biz = (html.match(/__biz=([A-Za-z0-9+/_=-]+)/) || [])[1] || '';
+  const directId = (html.match(/MP_WXS_\d+/) || [])[0] || '';
+  const numericId = directId ? directId.slice(8) : decodeBiz(biz);
+  if (!numericId) throw new Error('无法从文章链接解析公众号标识，请确认这是 mp.weixin.qq.com 的公众号文章链接');
+  const mpId = 'MP_WXS_' + numericId;
+  const refreshed = await refreshAccountCookie(cookie, accountId);
+  const infoResponse = await request(BASE + '/web/book/info?bookId=' + encodeURIComponent(mpId), {}, jarFromString(refreshed));
+  const info = await jsonResponse(infoResponse).catch(() => ({}));
+  const book = info.bookInfo || info.book || info;
+  const name = book.title || book.name || meta(html, 'og:site_name') || meta(html, 'author') || '微信公众号';
+  const cover = book.cover || book.coverUrl || meta(html, 'og:image');
+  const intro = book.intro || book.description || meta(html, 'og:description') || '';
+  return {
+    data: [{ id: mpId, cover, name, intro, updateTime: Math.floor(Date.now() / 1000) }],
+    cookie: refreshed,
+  };
+}
+async function getArticles(mpId, page, cookie, accountId) {
+  const refreshed = await refreshAccountCookie(cookie, accountId);
+  const jar = jarFromString(refreshed);
+  const offset = Math.max(0, (page - 1) * 20);
+  const response = await request(BASE + '/web/mp/articles?bookId=' + encodeURIComponent(mpId) + '&offset=' + offset, {}, jar);
+  const data = await jsonResponse(response);
+  const articles = [];
+  for (const group of (data.reviews || [])) {
+    for (const sub of (group.subReviews || [])) {
+      const review = sub.review || {};
+      const mp = review.mpInfo || {};
+      const reviewId = review.reviewId || sub.reviewId || '';
+      if (!reviewId) continue;
+      const token = String(mp.originalId || reviewId.split('_').slice(-1)[0] || '').replace(/~/g, '_');
+      let publishTime = Number(mp.time || review.createTime || group.createTime || 0);
+      if (publishTime > 1e12) publishTime = Math.floor(publishTime / 1000);
+      articles.push({
+        id: token,
+        title: mp.title || review.title || '',
+        picUrl: mp.pic_url || mp.picUrl || '',
+        publishTime,
+      });
+    }
+  }
+  return { data: articles, cookie: cookieString(jar) };
+}
+async function createLogin() {
+  const jar = new Map();
+  const response = await request(BASE + '/api/auth/getLoginUid', {}, jar);
+  const data = await jsonResponse(response);
+  const uid = data.uid || (data.data && data.data.uid);
+  if (!uid) throw new Error('微信读书未返回扫码 UID');
+  const uuid = randomUUID();
+  loginSessions.set(uuid, { uid: String(uid), jar, createdAt: Date.now() });
+  return { uuid, scanUrl: BASE + '/web/confirm?uid=' + encodeURIComponent(uid) };
+}
+async function pollLogin(uuid) {
+  const session = loginSessions.get(uuid);
+  if (!session) return { message: '二维码已过期，请重新获取' };
+  if (Date.now() - session.createdAt > 10 * 60 * 1000) {
+    loginSessions.delete(uuid);
+    return { message: '二维码已过期，请重新获取' };
+  }
+  const deadline = Date.now() + 105000;
+  while (Date.now() < deadline) {
+    const url = BASE + '/api/auth/getLoginInfo?uid=' + encodeURIComponent(session.uid) + '&otp=';
+    const response = await request(url, {}, session.jar, 75000);
+    const data = await jsonResponse(response);
+    const inner = data.data || {};
+    if (data.succeed || inner.succeed) {
+      const vid = String(data.webLoginVid || data.vid || data.userVid || inner.webLoginVid || inner.vid || inner.userVid || '');
+      if (!vid) throw new Error('扫码成功，但微信读书未返回用户 ID');
+      if (!session.jar.has('wr_vid')) session.jar.set('wr_vid', vid);
+      if (!session.jar.has('wr_skey') || !session.jar.has('wr_rt')) {
+        throw new Error('扫码成功但登录凭证不完整，无法续期，请重新扫码');
+      }
+      await renewJar(session.jar);
+      await verifyJar(session.jar);
+      const cookie = cookieString(session.jar);
+      loginSessions.delete(uuid);
+      let username = vid;
+      const userResponse = await request(BASE + '/web/user?userVid=' + encodeURIComponent(vid), {}, session.jar).catch(() => null);
+      if (userResponse && userResponse.ok) {
+        const user = await userResponse.json().catch(() => ({}));
+        username = user.name || user.nickName || user.userName || user.username || vid;
+      }
+      return { vid, token: cookie, username };
+    }
+    const code = data.logicCode ?? inner.logicCode;
+    if (code === 'NEED_OTP') return { message: '微信读书要求验证码验证，当前流程暂不支持，请稍后重试' };
+    if (code && code !== 'LOGIN_TIMEOUT' && code !== 0 && code !== 1) {
+      return { message: '扫码登录状态异常：' + String(code) };
+    }
+  }
+  return {};
+}
+async function parseBody(req) {
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  if (!chunks.length) return {};
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return {}; }
+}
+function send(res, status, data, cookie) {
+  const h = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' };
+  if (cookie) h['x-wechat2rss-cookie'] = encodeURIComponent(cookie);
+  res.writeHead(status, h);
+  res.end(JSON.stringify(data));
+}
+function authError(error) {
+  const code = Number(error.wereadCode || 0);
+  if (code === -2012 || code === -2010 || code === -2041 || code === 401) {
+    error.message = 'WeReadError401: ' + error.message;
+    return 401;
+  }
+  if (code === 429) {
+    error.message = 'WeReadError429: ' + error.message;
+    return 429;
+  }
+  return 502;
+}
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://' + (req.headers.host || 'localhost'));
+  try {
+    if (req.method === 'GET' && url.pathname === '/health') return send(res, 200, { ok: true });
+    if (req.method === 'GET' && url.pathname === '/api/v2/login/platform') {
+      return send(res, 200, await createLogin());
+    }
+    const loginMatch = url.pathname.match(/^\/api\/v2\/login\/platform\/([^/]+)$/);
+    if (req.method === 'GET' && loginMatch) {
+      try { return send(res, 200, await pollLogin(decodeURIComponent(loginMatch[1]))); }
+      catch (error) { return send(res, 502, { message: error.message }); }
+    }
+    const accountId = String(req.headers.xid || '');
+    const cookie = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+    if (!accountId || !cookie) return send(res, 401, { message: '缺少账号 Cookie' });
+    if (req.method === 'POST' && url.pathname === '/api/v2/platform/wxs2mp') {
+      const body = await parseBody(req);
+      const result = await getMpInfo(String(body.url || ''), cookie, accountId);
+      return send(res, 200, result.data, result.cookie);
+    }
+    const articlesMatch = url.pathname.match(/^\/api\/v2\/platform\/mps\/([^/]+)\/articles$/);
+    if (req.method === 'GET' && articlesMatch) {
+      const result = await getArticles(decodeURIComponent(articlesMatch[1]), Math.max(1, Number(url.searchParams.get('page') || 1)), cookie, accountId);
+      return send(res, 200, result.data, result.cookie);
+    }
+    return send(res, 404, { message: 'Not found' });
+  } catch (error) {
+    return send(res, authError(error), { message: error.message });
+  }
+});
+server.listen(PORT, HOST, () => {
+  console.log('[WeChat2RSS] direct WeRead bridge listening on ' + HOST + ':' + PORT);
+});
