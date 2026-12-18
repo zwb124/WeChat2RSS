@@ -196,36 +196,33 @@ async function pollLogin(uuid) {
     loginSessions.delete(uuid);
     return { message: '二维码已过期，请重新获取' };
   }
-  const deadline = Date.now() + 105000;
-  while (Date.now() < deadline) {
-    const url = BASE + '/api/auth/getLoginInfo?uid=' + encodeURIComponent(session.uid) + '&otp=';
-    const response = await request(url, {}, session.jar, 75000);
-    const data = await jsonResponse(response);
-    const inner = data.data || {};
-    if (data.succeed || inner.succeed) {
-      const vid = String(data.webLoginVid || data.vid || data.userVid || inner.webLoginVid || inner.vid || inner.userVid || '');
-      if (!vid) throw new Error('扫码成功，但微信读书未返回用户 ID');
-      if (!session.jar.has('wr_vid')) session.jar.set('wr_vid', vid);
-      if (!session.jar.has('wr_skey') || !session.jar.has('wr_rt')) {
-        throw new Error('扫码成功但登录凭证不完整，无法续期，请重新扫码');
-      }
-      await renewJar(session.jar);
-      await verifyJar(session.jar);
-      const cookie = cookieString(session.jar);
-      loginSessions.delete(uuid);
-      let username = vid;
-      const userResponse = await request(BASE + '/web/user?userVid=' + encodeURIComponent(vid), {}, session.jar).catch(() => null);
-      if (userResponse && userResponse.ok) {
-        const user = await userResponse.json().catch(() => ({}));
-        username = user.name || user.nickName || user.userName || user.username || vid;
-      }
-      return { vid, token: cookie, username };
+  const url = BASE + '/api/auth/getLoginInfo?uid=' + encodeURIComponent(session.uid) + '&otp=';
+  const response = await request(url, {}, session.jar, 75000);
+  const data = await jsonResponse(response);
+  const inner = data.data || {};
+  if (data.succeed || inner.succeed) {
+    const vid = String(data.webLoginVid || data.vid || data.userVid || inner.webLoginVid || inner.vid || inner.userVid || '');
+    if (!vid) throw new Error('扫码成功，但微信读书未返回用户 ID');
+    if (!session.jar.has('wr_vid')) session.jar.set('wr_vid', vid);
+    if (!session.jar.has('wr_skey') || !session.jar.has('wr_rt')) {
+      throw new Error('扫码成功但登录凭证不完整，无法续期，请重新扫码');
     }
-    const code = data.logicCode ?? inner.logicCode;
-    if (code === 'NEED_OTP') return { message: '微信读书要求验证码验证，当前流程暂不支持，请稍后重试' };
-    if (code && code !== 'LOGIN_TIMEOUT' && code !== 0 && code !== 1) {
-      return { message: '扫码登录状态异常：' + String(code) };
+    await renewJar(session.jar);
+    await verifyJar(session.jar);
+    const cookie = cookieString(session.jar);
+    loginSessions.delete(uuid);
+    let username = vid;
+    const userResponse = await request(BASE + '/web/user?userVid=' + encodeURIComponent(vid), {}, session.jar).catch(() => null);
+    if (userResponse && userResponse.ok) {
+      const user = await userResponse.json().catch(() => ({}));
+      username = user.name || user.nickName || user.userName || user.username || vid;
     }
+    return { vid, token: cookie, username };
+  }
+  const code = data.logicCode ?? inner.logicCode;
+  if (code === 'NEED_OTP') return { message: '微信读书要求验证码验证，当前流程暂不支持，请稍后重试' };
+  if (code && code !== 'LOGIN_TIMEOUT' && code !== 0 && code !== 1) {
+    return { message: '扫码登录状态异常：' + String(code) };
   }
   return {};
 }
