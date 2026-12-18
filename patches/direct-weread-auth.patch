@@ -1,7 +1,7 @@
 diff --git a/apps/server/src/trpc/trpc.service.ts b/apps/server/src/trpc/trpc.service.ts
 --- a/apps/server/src/trpc/trpc.service.ts
 +++ b/apps/server/src/trpc/trpc.service.ts
-@@ -51,6 +51,19 @@ export class TrpcService {
+@@ -48,6 +48,19 @@ export class TrpcService {
      this.request = Axios.create({ baseURL: url, timeout: 15 * 1e3 });
  
      this.request.interceptors.response.use(
