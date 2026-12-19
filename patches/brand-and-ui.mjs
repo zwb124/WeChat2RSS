@@ -75,7 +75,7 @@ replace('apps/server/src/app.service.ts', 'WeWe RSS', 'WeChat2RSS');
 {
   const file = 'apps/server/src/app.controller.ts';
   let source = read(file);
-  const faviconRoute = /  @Get\\('favicon\\.ico'\\)[\\s\\S]*?\\n  }\\n\\n  @Get\\('\\/dash\\*'\\)/;
+  const faviconRoute = /  @Get\('favicon\.ico'\)[\s\S]*?\n  }\n\n  @Get\('\/dash\*'\)/;
   if (!faviconRoute.test(source)) throw new Error('Favicon route anchor not found');
   source = source.replace(faviconRoute, `  @Get('favicon.ico')
   getFavicon(@Response() res: Res) {
@@ -85,9 +85,9 @@ replace('apps/server/src/app.service.ts', 'WeWe RSS', 'WeChat2RSS');
   }
 
   @Get('/dash*')`);
-  source = source
-    .replace('weweRssServerOriginUrl', 'wechat2rssServerOriginUrl')
-    .replace("iconUrl: weweRssServerOriginUrl\n        ? `${weweRssServerOriginUrl}/favicon.ico`\n        : 'https://r2-assets.111965.xyz/wewe-rss.png',", "iconUrl: '/favicon.ico',");
+  source = source.replace('weweRssServerOriginUrl', 'wechat2rssServerOriginUrl');
+  source = source.replace(/iconUrl: [\s\S]*?\n    };/, "iconUrl: '/favicon.ico',\n    };");
+  write(file, source);
   write(file, source);
 }
 
