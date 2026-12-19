@@ -63,7 +63,7 @@ async function jsonResponse(response) {
   const text = await response.text();
   let data;
   try { data = JSON.parse(text); }
-  catch { throw new Error('微信读书返回非 JSON（HTTP ' + response.status + '）'); }
+  catch { const error = new Error('微信读书返回非 JSON（HTTP ' + response.status + '）'); error.status = response.status; throw error; }
   const code = Number(data && (data.errCode ?? data.errcode) || 0);
   if (!response.ok || code !== 0) {
     const error = new Error((data && (data.errMsg || data.errmsg)) || ('微信读书请求失败（HTTP ' + response.status + '，错误码 ' + code + '）'));
@@ -80,11 +80,11 @@ async function renewJar(jar) {
     body: JSON.stringify({ rq: '%2Fweb%2Fbook%2Fread', ql: true }),
   }, jar);
   const body = await response.text();
-  if (!response.ok) throw new Error('Cookie 续期失败（HTTP ' + response.status + '）');
+  if (!response.ok) { const error = new Error('Cookie 续期失败（HTTP ' + response.status + '）'); error.status = response.status; throw error; }
   let data = {};
   try { data = JSON.parse(body); } catch {}
   const code = Number(data && (data.errCode ?? data.errcode) || 0);
-  if (code !== 0) throw new Error((data && (data.errMsg || data.errmsg)) || '微信读书拒绝续期 Cookie');
+  if (code !== 0) { const error = new Error((data && (data.errMsg || data.errmsg)) || '微信读书拒绝续期 Cookie'); error.status = response.status; error.wereadCode = code; throw error; }
   return cookieString(jar);
 }
 async function verifyJar(jar) {
@@ -99,7 +99,7 @@ async function refreshAccountCookie(cookie, accountId) {
   const task = (async () => {
     const jar = jarFromString(cookie);
     if (!jar.has('wr_vid') || !jar.has('wr_rt')) {
-      throw new Error('账号 Cookie 缺少 wr_vid 或 wr_rt，无法自动续期，请重新扫码登录');
+      const error = new Error('账号 Cookie 缺少 wr_vid 或 wr_rt，无法自动续期，请重新扫码登录'); error.status = 401; throw error;
     }
     await renewJar(jar);
     await verifyJar(jar);
@@ -152,7 +152,10 @@ async function getMpInfo(articleUrl, cookie, accountId) {
   const mpId = 'MP_WXS_' + numericId;
   const refreshed = await refreshAccountCookie(cookie, accountId);
   const infoResponse = await request(BASE + '/web/book/info?bookId=' + encodeURIComponent(mpId), {}, jarFromString(refreshed));
-  const info = await jsonResponse(infoResponse).catch(() => ({}));
+  const info = await jsonResponse(infoResponse).catch((error) => {
+    if (Number(error.status) === 401 || Number(error.status) === 429) throw error;
+    return {};
+  });
   const book = info.bookInfo || info.book || info;
   const name = book.title || book.name || meta(html, 'og:site_name') || meta(html, 'author') || '微信公众号';
   const cover = book.cover || book.coverUrl || meta(html, 'og:image');
@@ -248,12 +251,13 @@ function send(res, status, data, cookie) {
   res.end(JSON.stringify(data));
 }
 function authError(error) {
+  const status = Number(error.status || 0);
   const code = Number(error.wereadCode || 0);
-  if (code === -2012 || code === -2010 || code === -2041 || code === 401) {
+  if (status === 401 || code === -2012 || code === -2010 || code === -2041 || code === 401) {
     error.message = 'WeReadError401: ' + error.message;
     return 401;
   }
-  if (code === 429) {
+  if (status === 429 || code === 429) {
     error.message = 'WeReadError429: ' + error.message;
     return 429;
   }
@@ -269,7 +273,11 @@ const server = http.createServer(async (req, res) => {
     const loginMatch = url.pathname.match(/^\/api\/v2\/login\/platform\/([^/]+)$/);
     if (req.method === 'GET' && loginMatch) {
       try { return send(res, 200, await pollLogin(decodeURIComponent(loginMatch[1]))); }
-      catch (error) { return send(res, 502, { message: error.message }); }
+      catch (error) {
+        const status = authError(error);
+        console.error('[WeChat2RSS] login poll failed (' + status + '): ' + error.message);
+        return send(res, status, { message: error.message });
+      }
     }
     const accountId = String(req.headers.xid || '');
     const cookie = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
@@ -286,7 +294,9 @@ const server = http.createServer(async (req, res) => {
     }
     return send(res, 404, { message: 'Not found' });
   } catch (error) {
-    return send(res, authError(error), { message: error.message });
+    const status = authError(error);
+    console.error('[WeChat2RSS] ' + req.method + ' ' + url.pathname + ' failed (HTTP ' + Number(error.status || status) + ', WeRead code ' + Number(error.wereadCode || 0) + '): ' + error.message);
+    return send(res, status, { message: error.message });
   }
 });
 server.listen(PORT, HOST, () => {
