@@ -291,7 +291,7 @@ button, input, textarea { font: inherit; }
 replace('apps/web/src/pages/feeds/index.tsx', 'className="h-full flex justify-between"', 'className="w2r-feeds-page"');
 replace('apps/web/src/pages/feeds/index.tsx', 'className="w-64 p-4 h-full"', 'className="w2r-source-sidebar"');
 replace('apps/web/src/pages/feeds/index.tsx', 'className="flex-1 h-full flex flex-col"', 'className="w2r-feed-main"');
-replace('apps/web/src/pages/accounts/index.tsx', '<div>\n      <div className="flex justify-between m-4">', '<div className="w2r-accounts-page">\n      <div className="flex justify-between m-4 w2r-page-header">');
+// The account page now owns its complete WeChat2RSS layout and does not need a wrapper patch.
 replace('apps/web/src/pages/login/index.tsx', 'className="m-auto mt-[10vh] flex w-full max-w-sm flex-col gap-4 rounded-large bg-content1 px-8 pb-10 pt-6 shadow-small"', 'className="w2r-login-page flex flex-col gap-4"');
 
 // Replace inherited export metadata and make feed actions read as first-party UI.
