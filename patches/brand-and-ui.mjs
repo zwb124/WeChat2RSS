@@ -51,6 +51,26 @@ replaceAllInFile('apps/web/index.html', '{{ enabledAuthCode }}', '{{ enabledAuth
 replaceAllInFile('apps/web/src/utils/env.ts', '__WEWE_RSS_SERVER_ORIGIN_URL__', '__WECHAT2RSS_SERVER_ORIGIN_URL__');
 replaceAllInFile('apps/web/src/utils/env.ts', '__WEWE_RSS_ENABLED_AUTH_CODE__', '__WECHAT2RSS_ENABLED_AUTH_CODE__');
 
+// Keep generated TypeScript declarations and any other frontend references in sync.
+function walk(dir) {
+  for (const entry of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
+    const relative = path.join(dir, entry.name);
+    if (entry.isDirectory()) walk(relative);
+    else if (/\\.(ts|tsx|html)$/.test(entry.name)) {
+      const value = read(relative);
+      const updated = value
+        .split('__WEWE_RSS_SERVER_ORIGIN_URL__').join('__WECHAT2RSS_SERVER_ORIGIN_URL__')
+        .split('__WEWE_RSS_ENABLED_AUTH_CODE__').join('__WECHAT2RSS_ENABLED_AUTH_CODE__');
+      if (updated !== value) write(relative, updated);
+    }
+  }
+}
+walk('apps/web/src');
+
+fs.mkdirSync(path.join(root, 'apps/web/public'), { recursive: true });
+write('apps/web/public/favicon.svg', `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#2d8cff"/><stop offset="1" stop-color="#2355d9"/></linearGradient></defs><rect width="64" height="64" rx="18" fill="url(#g)"/><path d="M13 19h8l7 22 7-22h7l7 22 7-22h8L51 48h-8l-7-21-7 21h-8z" fill="#fff"/></svg>`);
+
+
 // Remove the retired third-party login relay as the server default.
 replace(
   'apps/server/src/configuration.ts',
