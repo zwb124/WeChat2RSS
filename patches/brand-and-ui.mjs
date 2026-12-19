@@ -125,7 +125,7 @@ export default function Nav() {
           <NavLink
             key={item.href}
             to={item.href}
-            className={({ isActive }) => `w2r-nav-item ${isActive || (item.href === '/feeds' && pathname === '/') ? 'is-active' : ''}`}
+            className={({ isActive }) => 'w2r-nav-item ' + (isActive || (item.href === '/feeds' && pathname === '/') ? 'is-active' : '')}
           >
             <span className="w2r-nav-icon" aria-hidden="true">{item.icon}</span>
             <span className="w2r-nav-copy">
