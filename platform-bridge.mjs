@@ -152,7 +152,10 @@ async function getMpInfo(articleUrl, cookie, accountId) {
   const mpId = 'MP_WXS_' + numericId;
   const refreshed = await refreshAccountCookie(cookie, accountId);
   const infoResponse = await request(BASE + '/web/book/info?bookId=' + encodeURIComponent(mpId), {}, jarFromString(refreshed));
-  const info = await jsonResponse(infoResponse).catch((error) => {\n    if (Number(error.status) === 401 || Number(error.status) === 429) throw error;\n    return {};\n  });
+  const info = await jsonResponse(infoResponse).catch((error) => {
+    if (Number(error.status) === 401 || Number(error.status) === 429) throw error;
+    return {};
+  });
   const book = info.bookInfo || info.book || info;
   const name = book.title || book.name || meta(html, 'og:site_name') || meta(html, 'author') || '微信公众号';
   const cover = book.cover || book.coverUrl || meta(html, 'og:image');
@@ -270,7 +273,11 @@ const server = http.createServer(async (req, res) => {
     const loginMatch = url.pathname.match(/^\/api\/v2\/login\/platform\/([^/]+)$/);
     if (req.method === 'GET' && loginMatch) {
       try { return send(res, 200, await pollLogin(decodeURIComponent(loginMatch[1]))); }
-      catch (error) {\n        const status = authError(error);\n        console.error('[WeChat2RSS] login poll failed (' + status + '): ' + error.message);\n        return send(res, status, { message: error.message });\n      }
+      catch (error) {
+        const status = authError(error);
+        console.error('[WeChat2RSS] login poll failed (' + status + '): ' + error.message);
+        return send(res, status, { message: error.message });
+      }
     }
     const accountId = String(req.headers.xid || '');
     const cookie = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
