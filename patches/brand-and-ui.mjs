@@ -333,6 +333,38 @@ fs.appendFileSync(path.join(root, 'apps/web/src/index.css'), String.raw`
 }
 `);
 
+
+/* Subscription workspace and article reading surface. */
+fs.appendFileSync(path.join(root, 'apps/web/src/index.css'), String.raw`
+.w2r-feeds-page { align-items:stretch; }
+.w2r-source-sidebar { display:flex; flex-direction:column; }
+.w2r-source-sidebar > div:first-child { gap:12px; }
+.w2r-source-sidebar button { border-radius:9px; font-weight:650; }
+.w2r-source-sidebar [role="listbox"] { gap:5px; }
+.w2r-source-sidebar [role="option"] { min-height:48px; border-radius:10px; color:#536176; font-size:12px; }
+.w2r-source-sidebar [role="option"][aria-selected="true"] { background:#edf4ff !important; color:#245fcb !important; }
+.w2r-source-sidebar [role="option"] img { border-radius:9px; }
+.w2r-feed-main { display:flex; flex-direction:column; }
+.w2r-feed-main > div:first-child { flex-wrap:wrap; gap:12px; }
+.w2r-feed-main > div:first-child h3 { color:#202c42; font-size:16px; font-weight:750; }
+.w2r-feed-main > div:first-child a { font-size:11px; font-weight:600; }
+.w2r-feed-main > div:first-child [data-slot="base"] { flex-shrink:0; }
+.w2r-feed-main > div:last-child { flex:1; min-height:0; overflow:auto; }
+.w2r-feed-main table { border-spacing:0; }
+.w2r-feed-main thead th { padding:12px 14px; border-bottom:1px solid #edf0f5; }
+.w2r-feed-main tbody tr { background:transparent; }
+.w2r-feed-main tbody tr:hover { background:#f8faff; }
+.w2r-feed-main tbody td { padding:12px 14px; border-bottom:1px solid #f0f2f6; }
+.w2r-feed-main tbody td a { font-size:12px; line-height:1.65; }
+.w2r-feed-main tbody td:last-child { color:#8d98a8; white-space:nowrap; }
+.w2r-feed-main [data-slot="wrapper"] { box-shadow:none; }
+@media (max-width:900px) {
+  .w2r-feeds-page { display:flex !important; flex-direction:column; }
+  .w2r-source-sidebar { max-height:235px; }
+  .w2r-feed-main { min-height:560px; }
+}
+`);
+
 // Add stable page hooks while preserving the existing data/query behavior.
 replace('apps/web/src/pages/feeds/index.tsx', 'className="h-full flex justify-between"', 'className="w2r-feeds-page"');
 replace('apps/web/src/pages/feeds/index.tsx', 'className="w-64 p-4 h-full"', 'className="w2r-source-sidebar"');
