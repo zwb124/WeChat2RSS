@@ -1,0 +1,264 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
+const root = process.cwd();
+
+function read(file) {
+  return fs.readFileSync(path.join(root, file), 'utf8');
+}
+function write(file, value) {
+  fs.writeFileSync(path.join(root, file), value);
+}
+function replace(file, before, after) {
+  const value = read(file);
+  if (!value.includes(before)) {
+    throw new Error(`Brand patch anchor not found in ${file}: ${before.slice(0, 80)}`);
+  }
+  write(file, value.replace(before, after));
+}
+
+// Package metadata
+{
+  const file = 'package.json';
+  const data = JSON.parse(read(file));
+  data.name = 'wechat2rss';
+  delete data.author;
+  data.description = 'A self-hosted RSS service for WeChat Official Accounts.';
+  write(file, JSON.stringify(data, null, 2) + '\n');
+}
+{
+  const file = 'apps/web/package.json';
+  const data = JSON.parse(read(file));
+  data.name = 'wechat2rss-web';
+  data.version = '1.0.0';
+  write(file, JSON.stringify(data, null, 2) + '\n');
+}
+
+// Application runtime identifiers and metadata
+replace(
+  'apps/web/index.html',
+  '<html lang="en">',
+  '<html lang="zh-CN">',
+);
+replace('apps/web/index.html', '<title>WeWe RSS</title>', '<title>WeChat2RSS · 微信公众号订阅</title>');
+replace('apps/web/index.html', '更好的公众号订阅方式', '自托管微信公众号 RSS 订阅服务');
+replaceAllInFile('apps/web/index.html', '__WEWE_RSS_SERVER_ORIGIN_URL__', '__WECHAT2RSS_SERVER_ORIGIN_URL__');
+replaceAllInFile('apps/web/index.html', '__WEWE_RSS_ENABLED_AUTH_CODE__', '__WECHAT2RSS_ENABLED_AUTH_CODE__');
+replaceAllInFile('apps/web/index.html', '{{ iconUrl }}', '/favicon.svg');
+replaceAllInFile('apps/web/index.html', '{{ weweRssServerOriginUrl }}', '{{ wechat2rssServerOriginUrl }}');
+replaceAllInFile('apps/web/index.html', '{{ enabledAuthCode }}', '{{ enabledAuthCode }}');
+
+replaceAllInFile('apps/web/src/utils/env.ts', '__WEWE_RSS_SERVER_ORIGIN_URL__', '__WECHAT2RSS_SERVER_ORIGIN_URL__');
+replaceAllInFile('apps/web/src/utils/env.ts', '__WEWE_RSS_ENABLED_AUTH_CODE__', '__WECHAT2RSS_ENABLED_AUTH_CODE__');
+
+// Remove the retired third-party login relay as the server default.
+replace(
+  'apps/server/src/configuration.ts',
+  "process.env.PLATFORM_URL || 'https://weread.111965.xyz'",
+  "process.env.PLATFORM_URL || 'http://127.0.0.1:4100'",
+);
+
+// Independent navigation and product shell.
+write('apps/web/src/components/Nav.tsx', `import { NavLink, useLocation } from 'react-router-dom';
+import { ThemeSwitcher } from './ThemeSwitcher';
+
+const items = [
+  { href: '/feeds', title: '公众号订阅', caption: '订阅源与文章', icon: '▤' },
+  { href: '/accounts', title: '微信读书账号', caption: '登录与凭证管理', icon: '◉' },
+];
+
+export default function Nav() {
+  const { pathname } = useLocation();
+
+  return (
+    <aside className="w2r-sidebar">
+      <div className="w2r-brand">
+        <div className="w2r-brand-mark" aria-hidden="true">W</div>
+        <div className="w2r-brand-copy">
+          <strong>WeChat2RSS</strong>
+          <span>公众号订阅中心</span>
+        </div>
+      </div>
+
+      <div className="w2r-nav-label">工作台</div>
+      <nav className="w2r-nav-list" aria-label="主导航">
+        {items.map((item) => (
+          <NavLink
+            key={item.href}
+            to={item.href}
+            className={({ isActive }) => `w2r-nav-item ${isActive || (item.href === '/feeds' && pathname === '/') ? 'is-active' : ''}`}
+          >
+            <span className="w2r-nav-icon" aria-hidden="true">{item.icon}</span>
+            <span className="w2r-nav-copy">
+              <strong>{item.title}</strong>
+              <small>{item.caption}</small>
+            </span>
+          </NavLink>
+        ))}
+      </nav>
+
+      <div className="w2r-sidebar-bottom">
+        <div className="w2r-sidebar-note">
+          <span className="w2r-note-dot" />
+          <span>本地部署 · 数据自主掌控</span>
+        </div>
+        <div className="w2r-sidebar-tools">
+          <span>外观</span>
+          <ThemeSwitcher />
+        </div>
+        <div className="w2r-sidebar-version">WeChat2RSS <span>自托管 RSS 服务</span></div>
+      </div>
+    </aside>
+  );
+}
+`);
+
+write('apps/web/src/layouts/base.tsx', `import { Toaster } from 'sonner';
+import { Outlet, useLocation } from 'react-router-dom';
+import Nav from '../components/Nav';
+
+const pageTitles: Record<string, string> = {
+  '/': '公众号订阅',
+  '/feeds': '公众号订阅',
+  '/accounts': '账号管理',
+  '/login': '访问验证',
+};
+
+export function BaseLayout() {
+  const { pathname } = useLocation();
+  const title = pathname.startsWith('/feeds') || pathname === '/'
+    ? pageTitles['/feeds']
+    : pageTitles[pathname] || 'WeChat2RSS';
+
+  return (
+    <div className="w2r-app-shell">
+      <Nav />
+      <main className="w2r-main">
+        <header className="w2r-page-topbar">
+          <div>
+            <div className="w2r-eyebrow">WECHAT2RSS / WORKSPACE</div>
+            <h1>{title}</h1>
+          </div>
+          <div className="w2r-topbar-tag"><span /> 自托管服务</div>
+        </header>
+        <section className="w2r-page-content">
+          <Outlet />
+        </section>
+      </main>
+      <Toaster richColors position="top-right" />
+    </div>
+  );
+}
+`);
+
+write('apps/web/src/index.css', `@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: #172033;
+  background: #f4f6fb;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  --w2r-ink: #172033;
+  --w2r-muted: #7d8799;
+  --w2r-line: #e8ecf3;
+  --w2r-primary: #2563eb;
+  --w2r-surface: #ffffff;
+}
+* { box-sizing: border-box; }
+html, body, #root { min-height: 100%; margin: 0; }
+body { background: #f4f6fb; }
+button, input, textarea { font: inherit; }
+.w2r-app-shell { min-height: 100vh; display: flex; }
+.w2r-sidebar {
+  width: 258px; flex: 0 0 258px; min-height: 100vh; padding: 28px 18px 20px;
+  background: #101a2d; color: #eaf0fb; display: flex; flex-direction: column;
+}
+.w2r-brand { display:flex; align-items:center; gap:12px; padding: 0 10px 36px; }
+.w2r-brand-mark {
+  width: 42px; height: 42px; border-radius: 14px; display:grid; place-items:center;
+  color:#fff; font-size:21px; font-weight:800; background:linear-gradient(145deg,#2d8cff,#2355d9);
+  box-shadow:0 8px 24px #1d4ed855;
+}
+.w2r-brand-copy { display:flex; flex-direction:column; gap:3px; }
+.w2r-brand-copy strong { font-size:16px; letter-spacing:.1px; color:#fff; }
+.w2r-brand-copy span { font-size:11px; color:#94a3b8; letter-spacing:1px; }
+.w2r-nav-label { padding:0 12px 12px; color:#66748d; font-size:10px; font-weight:700; letter-spacing:1.5px; }
+.w2r-nav-list { display:flex; flex-direction:column; gap:7px; }
+.w2r-nav-item { display:flex; align-items:center; gap:12px; padding:12px; border-radius:12px; color:#aab6ca; text-decoration:none; transition:.18s ease; }
+.w2r-nav-item:hover { background:#ffffff0d; color:#fff; }
+.w2r-nav-item.is-active { background:linear-gradient(100deg,#2563eb33,#2563eb12); color:#fff; box-shadow:inset 3px 0 #4d91ff; }
+.w2r-nav-icon { width:34px; height:34px; border-radius:10px; display:grid; place-items:center; background:#ffffff0d; font-size:17px; }
+.w2r-nav-item.is-active .w2r-nav-icon { background:#2563eb; }
+.w2r-nav-copy { display:flex; flex-direction:column; gap:3px; }
+.w2r-nav-copy strong { font-size:13px; font-weight:650; }
+.w2r-nav-copy small { font-size:10px; color:#8190a8; }
+.w2r-sidebar-bottom { margin-top:auto; display:flex; flex-direction:column; gap:16px; padding:16px 9px 0; }
+.w2r-sidebar-note { display:flex; align-items:center; gap:8px; color:#a7b5c9; font-size:11px; padding:12px; border:1px solid #ffffff14; border-radius:10px; }
+.w2r-note-dot, .w2r-topbar-tag span { width:7px; height:7px; border-radius:50%; background:#36c98f; box-shadow:0 0 0 4px #36c98f20; }
+.w2r-sidebar-tools { display:flex; justify-content:space-between; align-items:center; padding:0 8px; color:#8998af; font-size:12px; }
+.w2r-sidebar-version { padding:14px 8px 0; border-top:1px solid #ffffff14; color:#dce5f2; font-size:11px; display:flex; flex-direction:column; gap:4px; }
+.w2r-sidebar-version span { color:#6f7f98; font-size:10px; }
+.w2r-main { min-width:0; flex:1; padding:30px 38px 38px; }
+.w2r-page-topbar { display:flex; justify-content:space-between; align-items:center; margin:0 auto 26px; max-width:1500px; }
+.w2r-eyebrow { color:#98a2b3; font-size:9px; font-weight:750; letter-spacing:1.7px; margin-bottom:7px; }
+.w2r-page-topbar h1 { margin:0; color:#172033; font-size:25px; line-height:1.2; font-weight:750; letter-spacing:-.6px; }
+.w2r-topbar-tag { display:flex; align-items:center; gap:9px; padding:9px 13px; border:1px solid #e6ebf2; border-radius:99px; background:#fff; color:#657186; font-size:11px; }
+.w2r-page-content { max-width:1500px; margin:0 auto; min-width:0; }
+.w2r-feeds-page { display:grid !important; grid-template-columns:260px minmax(0,1fr); gap:18px; height:calc(100vh - 145px) !important; min-height:560px; }
+.w2r-source-sidebar, .w2r-feed-main, .w2r-accounts-page, .w2r-login-page { background:#fff; border:1px solid var(--w2r-line); border-radius:17px; box-shadow:0 8px 30px #1d2c4a08; }
+.w2r-source-sidebar { width:auto !important; min-width:0; padding:18px !important; height:100% !important; overflow:hidden; }
+.w2r-source-sidebar .pb-4 { padding-bottom:17px; border-bottom:1px solid #edf0f5; margin-bottom:12px; }
+.w2r-source-sidebar .overflow-y-auto { height:calc(100% - 76px) !important; }
+.w2r-feed-main { min-width:0; padding:18px; overflow:hidden; }
+.w2r-feed-main > .p-4 { padding:2px 2px 16px !important; border-bottom:1px solid #edf0f5; align-items:center; }
+.w2r-feed-main > .p-2 { padding:14px 0 0 !important; }
+.w2r-accounts-page { padding:22px; min-height:420px; }
+.w2r-accounts-page .w2r-page-header { margin:0 0 20px !important; padding-bottom:18px; border-bottom:1px solid #edf0f5; align-items:center; }
+.w2r-login-page { max-width:440px; margin:7vh auto; padding:30px; }
+.w2r-login-page:before { content:"WeChat2RSS"; display:block; color:#172033; font-size:22px; font-weight:750; margin-bottom:22px; }
+.w2r-page-content .text-medium { color:#172033; }
+.w2r-page-content [data-slot="base"] { border-color:#e8ecf3; }
+.w2r-page-content table { border-collapse:separate; border-spacing:0 5px; }
+.w2r-page-content thead th { color:#8b95a5; font-size:11px; font-weight:650; background:#f8f9fc; }
+.w2r-page-content tbody tr { background:#fff; }
+.w2r-page-content tbody td { color:#344054; font-size:12px; }
+.w2r-page-content button[data-hover], .w2r-page-content [role="button"] { transition:all .18s ease; }
+.w2r-page-content input, .w2r-page-content textarea { font-size:13px; }
+@media (max-width: 900px) {
+  .w2r-sidebar { width:76px; flex-basis:76px; padding:20px 10px; }
+  .w2r-brand { justify-content:center; padding:0 0 30px; }
+  .w2r-brand-copy, .w2r-nav-label, .w2r-nav-copy, .w2r-sidebar-bottom { display:none; }
+  .w2r-nav-item { justify-content:center; padding:10px 4px; }
+  .w2r-main { padding:22px 16px; }
+  .w2r-feeds-page { grid-template-columns:1fr; height:auto !important; }
+  .w2r-source-sidebar { height:auto !important; max-height:240px; }
+  .w2r-feed-main { min-height:520px; }
+}
+@media (max-width: 560px) {
+  .w2r-main { padding:18px 10px; }
+  .w2r-page-topbar { margin-bottom:16px; }
+  .w2r-page-topbar h1 { font-size:21px; }
+  .w2r-topbar-tag { display:none; }
+  .w2r-accounts-page { padding:12px; overflow-x:auto; }
+}
+`);
+
+// Add stable page hooks while preserving the existing data/query behavior.
+replace('apps/web/src/pages/feeds/index.tsx', 'className="h-full flex justify-between"', 'className="w2r-feeds-page"');
+replace('apps/web/src/pages/feeds/index.tsx', 'className="w-64 p-4 h-full"', 'className="w2r-source-sidebar"');
+replace('apps/web/src/pages/feeds/index.tsx', 'className="flex-1 h-full flex flex-col"', 'className="w2r-feed-main"');
+replace('apps/web/src/pages/accounts/index.tsx', '<div>\n      <div className="flex justify-between m-4">', '<div className="w2r-accounts-page">\n      <div className="flex justify-between m-4 w2r-page-header">');
+replace('apps/web/src/pages/login/index.tsx', 'className="m-auto mt-[10vh] flex w-full max-w-sm flex-col gap-4 rounded-large bg-content1 px-8 pb-10 pt-6 shadow-small"', 'className="w2r-login-page flex flex-col gap-4"');
+
+function replaceAllInFile(file, before, after) {
+  const value = read(file);
+  if (!value.includes(before)) throw new Error(`Brand patch anchor not found in ${file}: ${before}`);
+  write(file, value.split(before).join(after));
+}
+
+console.log('[WeChat2RSS] independent product branding and interface applied');
