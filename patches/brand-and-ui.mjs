@@ -56,7 +56,7 @@ function walk(dir) {
   for (const entry of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
     const relative = path.join(dir, entry.name);
     if (entry.isDirectory()) walk(relative);
-    else if (/\\.(ts|tsx|html)$/.test(entry.name)) {
+    else if (/\.(ts|tsx|html)$/.test(entry.name)) {
       const value = read(relative);
       const updated = value
         .split('__WEWE_RSS_SERVER_ORIGIN_URL__').join('__WECHAT2RSS_SERVER_ORIGIN_URL__')
