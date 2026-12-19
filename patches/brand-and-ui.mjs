@@ -88,7 +88,7 @@ replace('apps/server/src/app.service.ts', 'WeWe RSS', 'WeChat2RSS');
   source = source.split('weweRssServerOriginUrl').join('wechat2rssServerOriginUrl');
   source = source.replace(/iconUrl: [\s\S]*?\n    };/, "iconUrl: '/favicon.ico',\n    };");
   write(file, source);
-  write(file, source);
+}
 
 // Remove the retired third-party login relay as the server default.
 replace(
