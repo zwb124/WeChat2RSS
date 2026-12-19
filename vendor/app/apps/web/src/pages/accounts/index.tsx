@@ -1,18 +1,6 @@
 import {
-  Modal,
-  ModalContent,
-  ModalHeader,
-  ModalBody,
-  Button,
-  useDisclosure,
-  Spinner,
-  Table,
-  TableBody,
-  TableCell,
-  TableColumn,
-  TableHeader,
-  TableRow,
-  Chip,
+  Modal, ModalContent, ModalHeader, ModalBody, Button, useDisclosure,
+  Spinner, Table, TableBody, TableCell, TableColumn, TableHeader, TableRow, Chip,
 } from '@nextui-org/react';
 import { QRCodeSVG } from 'qrcode.react';
 import { toast } from 'sonner';
@@ -26,188 +14,140 @@ import { useEffect, useState } from 'react';
 const AccountPage = () => {
   const { isOpen, onOpen, onClose, onOpenChange } = useDisclosure();
   const [count, setCount] = useState(0);
-
   const { refetch, data, isFetching } = trpc.account.list.useQuery({});
-
   const queryUtils = trpc.useUtils();
-
   const { mutateAsync: updateAccount } = trpc.account.edit.useMutation({});
-
   const { mutateAsync: deleteAccount } = trpc.account.delete.useMutation({});
-
   const { mutateAsync: addAccount } = trpc.account.add.useMutation({});
-
-  const { mutateAsync, data: loginData } =
+  const { mutateAsync: createLoginUrl, data: loginData } =
     trpc.platform.createLoginUrl.useMutation({
-      onSuccess(data) {
-        if (data.uuid) {
-          setCount(60);
-        }
-      },
+      onSuccess(result) { if (result.uuid) setCount(60); },
     });
 
   const { data: loginResult } = trpc.platform.getLoginResult.useQuery(
-    {
-      id: loginData?.uuid ?? '',
-    },
+    { id: loginData?.uuid ?? '' },
     {
       refetchIntervalInBackground: false,
-      enabled: !!loginData?.uuid,
-      async onSuccess(data) {
-        if (data.vid && data.token) {
-          const name = data.username!;
-          await addAccount({ id: `${data.vid}`, name, token: data.token });
-
+      enabled: !!loginData?.uuid && isOpen,
+      async onSuccess(result) {
+        if (result.vid && result.token) {
+          const name = result.username!;
+          await addAccount({ id: `${result.vid}`, name, token: result.token });
           onClose();
-          toast.success('添加成功', {
-            description: `用户名：${name}(${data.vid})`,
-          });
+          toast.success('账号添加成功', { description: `${name}（${result.vid}）` });
           refetch();
-        } else if (data.message) {
-          toast.error(`登录失败: ${data.message}`);
+        } else if (result.message) {
+          toast.error(`登录失败：${result.message}`);
         }
       },
     },
   );
 
   useEffect(() => {
-    let timerId;
-    if (count > 0 && isOpen) {
-      timerId = setTimeout(() => {
-        setCount(count - 1);
-      }, 1000);
-    }
-    return () => timerId && clearTimeout(timerId);
+    if (!count || !isOpen) return;
+    const timerId = setTimeout(() => setCount((value) => Math.max(0, value - 1)), 1000);
+    return () => clearTimeout(timerId);
   }, [count, isOpen]);
 
+  const accounts = data?.items ?? [];
+  const blockedCount = data?.blocks?.length ?? 0;
+
   return (
-    <div>
-      <div className="flex justify-between m-4">
-        <div className="font-bold">共{data?.items.length || 0}个账号</div>
-        <Button
-          onPress={() => {
-            onOpen();
-            mutateAsync();
-          }}
-          size="sm"
-          color="primary"
-          endContent={<PlusIcon />}
-        >
-          添加读书账号
+    <div className="w2r-accounts-page">
+      <section className="w2r-account-intro">
+        <div>
+          <div className="w2r-section-kicker">ACCOUNT CENTER</div>
+          <h2>微信读书账号</h2>
+          <p>管理用于获取公众号文章的登录账号。登录状态和账号启用状态可在此查看。</p>
+        </div>
+        <Button color="primary" onPress={() => { onOpen(); createLoginUrl(); }} endContent={<PlusIcon />}>
+          添加账号
         </Button>
+      </section>
+
+      <div className="w2r-account-stats">
+        <div className="w2r-stat-card">
+          <span>已添加账号</span><strong>{accounts.length}</strong><small>当前保存的登录账号</small>
+        </div>
+        <div className="w2r-stat-card">
+          <span>今日受限</span><strong>{blockedCount}</strong><small>暂时无法使用的账号</small>
+        </div>
+        <div className="w2r-stat-card">
+          <span>运行状态</span><strong className="w2r-stat-online">账号管理正常</strong><small>可调整账号启用状态</small>
+        </div>
       </div>
-      <Table aria-label="Example static collection table">
-        <TableHeader>
-          <TableColumn>ID</TableColumn>
-          <TableColumn>用户名</TableColumn>
-          <TableColumn>状态</TableColumn>
-          <TableColumn>更新时间</TableColumn>
-          <TableColumn>操作</TableColumn>
-        </TableHeader>
-        <TableBody
-          emptyContent={<div className="m-auto text-center">暂无数据</div>}
-          isLoading={isFetching}
-          loadingContent={<Spinner />}
-        >
-          {data?.items.map((item) => {
-            const isBlocked = data?.blocks.includes(item.id);
 
-            return (
-              <TableRow key={item.id}>
-                <TableCell>{item.id}</TableCell>
-                <TableCell>{item.name}</TableCell>
-                <TableCell>
-                  {isBlocked ? (
-                    <Chip className="capitalize" size="sm" variant="flat">
-                      今日小黑屋
-                    </Chip>
-                  ) : (
-                    <Chip
-                      className="capitalize"
-                      color={statusMap[item.status].color}
-                      size="sm"
-                      variant="flat"
-                    >
-                      {statusMap[item.status].label}
-                    </Chip>
-                  )}
-                </TableCell>
-                <TableCell>
-                  {dayjs(item.updatedAt).format('YYYY-MM-DD')}
-                </TableCell>
-                <TableCell className="flex gap-2">
-                  <StatusDropdown
-                    value={item.status}
-                    onChange={(value) => {
-                      updateAccount({
-                        id: item.id,
-                        data: { status: value },
-                      }).then(() => {
-                        toast.success('更新成功!');
-                        refetch();
-                      });
-                    }}
-                  ></StatusDropdown>
+      <section className="w2r-account-table">
+        <div className="w2r-table-heading">
+          <div><h3>账号列表</h3><p>共 {accounts.length} 个账号</p></div>
+          <span className="w2r-refresh-label">{isFetching ? '正在同步…' : '数据已同步'}</span>
+        </div>
+        <Table aria-label="微信读书账号列表" removeWrapper>
+          <TableHeader>
+            <TableColumn>账号 ID</TableColumn>
+            <TableColumn>用户名</TableColumn>
+            <TableColumn>状态</TableColumn>
+            <TableColumn>最近更新</TableColumn>
+            <TableColumn>管理</TableColumn>
+          </TableHeader>
+          <TableBody
+            emptyContent={<div className="w2r-empty-state"><span>◉</span><strong>还没有添加账号</strong><p>添加微信读书账号后，即可用于公众号文章同步。</p></div>}
+            isLoading={isFetching}
+            loadingContent={<Spinner />}
+          >
+            {accounts.map((item) => {
+              const isBlocked = data?.blocks?.includes(item.id);
+              return (
+                <TableRow key={item.id}>
+                  <TableCell><span className="w2r-account-id">{item.id}</span></TableCell>
+                  <TableCell><strong className="w2r-account-name">{item.name}</strong></TableCell>
+                  <TableCell>
+                    {isBlocked ? <Chip size="sm" color="warning" variant="flat">今日受限</Chip> : (
+                      <Chip size="sm" color={statusMap[item.status].color} variant="flat">{statusMap[item.status].label}</Chip>
+                    )}
+                  </TableCell>
+                  <TableCell>{dayjs(item.updatedAt).format('YYYY-MM-DD HH:mm')}</TableCell>
+                  <TableCell>
+                    <div className="w2r-account-actions">
+                      <StatusDropdown value={item.status} onChange={(value) => {
+                        updateAccount({ id: item.id, data: { status: value } }).then(() => {
+                          toast.success('账号状态已更新'); refetch();
+                        });
+                      }} />
+                      <Button size="sm" color="danger" variant="light" onPress={() => {
+                        if (!window.confirm(`确定删除账号“${item.name}”吗？`)) return;
+                        deleteAccount(item.id).then(() => { toast.success('账号已删除'); refetch(); });
+                      }}>删除</Button>
+                    </div>
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
+      </section>
 
-                  <Button
-                    size="sm"
-                    color="danger"
-                    onPress={() => {
-                      deleteAccount(item.id).then(() => {
-                        toast.success('删除成功!');
-                        refetch();
-                      });
-                    }}
-                  >
-                    删除
-                  </Button>
-                </TableCell>
-              </TableRow>
-            );
-          }) || []}
-        </TableBody>
-      </Table>
-
-      <Modal
-        isOpen={isOpen}
-        onOpenChange={async () => {
-          onOpenChange();
-          await queryUtils.platform.getLoginResult.cancel();
-        }}
-      >
+      <Modal isOpen={isOpen} onOpenChange={async () => {
+        onOpenChange();
+        await queryUtils.platform.getLoginResult.cancel();
+      }} placement="center">
         <ModalContent>
           {() => (
             <>
-              <ModalHeader className="flex flex-col gap-1">
-                添加读书账号
-              </ModalHeader>
+              <ModalHeader className="w2r-qr-heading">添加微信读书账号</ModalHeader>
               <ModalBody>
-                <div className="m-auto pb-8 text-center">
+                <div className="w2r-qr-content">
+                  <p>使用微信扫描二维码，按提示完成微信读书登录。</p>
                   {loginData ? (
-                    <div>
-                      <div className="relative">
-                        {loginResult?.message && (
-                          <div className="absolute top-0 left-0 bottom-0 right-0 bg-white bg-opacity-75 flex justify-center items-center">
-                            <div className="text-xl">
-                              {loginResult?.message}
-                            </div>
-                          </div>
-                        )}
-                        <QRCodeSVG size={150} value={loginData?.scanUrl} />
-                      </div>
-                      <div className="mt-4">
-                        微信扫码登录{' '}
-                        {!loginResult?.message && count > 0 && (
-                          <span className="text-red-400">({count}s)</span>
-                        )}
-                      </div>
+                    <div className="w2r-qr-frame">
+                      {loginResult?.message && <div className="w2r-qr-overlay">{loginResult.message}</div>}
+                      <QRCodeSVG size={190} value={loginData.scanUrl} />
                     </div>
-                  ) : (
-                    <div className="m-auto flex justify-center align-middle items-center">
-                      <Spinner />
-                      二维码加载中
-                    </div>
-                  )}
+                  ) : <div className="w2r-qr-loading"><Spinner /> 正在生成登录二维码…</div>}
+                  <div className="w2r-qr-status">
+                    {loginResult?.message ? '请根据提示处理登录状态' : count > 0 ? `等待扫码 · ${count} 秒` : '请使用微信扫码登录'}
+                  </div>
+                  <div className="w2r-qr-tip">二维码仅用于本次账号授权，请勿转发给他人。</div>
                 </div>
               </ModalBody>
             </>
