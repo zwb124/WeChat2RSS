@@ -44,7 +44,6 @@ replace('apps/web/index.html', '<title>WeWe RSS</title>', '<title>WeChat2RSS · 
 replace('apps/web/index.html', '更好的公众号订阅方式', '自托管微信公众号 RSS 订阅服务');
 replaceAllInFile('apps/web/index.html', '__WEWE_RSS_SERVER_ORIGIN_URL__', '__WECHAT2RSS_SERVER_ORIGIN_URL__');
 replaceAllInFile('apps/web/index.html', '__WEWE_RSS_ENABLED_AUTH_CODE__', '__WECHAT2RSS_ENABLED_AUTH_CODE__');
-replaceAllInFile('apps/web/index.html', '{{ iconUrl }}', '/favicon.svg');
 replaceAllInFile('apps/web/index.html', '{{ weweRssServerOriginUrl }}', '{{ wechat2rssServerOriginUrl }}');
 replaceAllInFile('apps/web/index.html', '{{ enabledAuthCode }}', '{{ enabledAuthCode }}');
 
@@ -70,6 +69,27 @@ walk('apps/web/src');
 fs.mkdirSync(path.join(root, 'apps/web/public'), { recursive: true });
 write('apps/web/public/favicon.svg', `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#2d8cff"/><stop offset="1" stop-color="#2355d9"/></linearGradient></defs><rect width="64" height="64" rx="18" fill="url(#g)"/><path d="M13 19h8l7 22 7-22h7l7 22 7-22h8L51 48h-8l-7-21-7 21h-8z" fill="#fff"/></svg>`);
 
+
+// Rebrand the server landing page and replace the inherited icon with the product mark.
+replace('apps/server/src/app.service.ts', 'WeWe RSS', 'WeChat2RSS');
+{
+  const file = 'apps/server/src/app.controller.ts';
+  let source = read(file);
+  const faviconRoute = /  @Get\\('favicon\\.ico'\\)[\\s\\S]*?\\n  }\\n\\n  @Get\\('\\/dash\\*'\\)/;
+  if (!faviconRoute.test(source)) throw new Error('Favicon route anchor not found');
+  source = source.replace(faviconRoute, `  @Get('favicon.ico')
+  getFavicon(@Response() res: Res) {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="18" fill="#2563eb"/><path d="M10 18h9l7 25 7-25h8l7 25 7-25h9L52 49h-9l-7-22-7 22h-9z" fill="#fff"/></svg>';
+    res.setHeader('Content-Type', 'image/svg+xml');
+    res.send(svg);
+  }
+
+  @Get('/dash*')`);
+  source = source
+    .replace('weweRssServerOriginUrl', 'wechat2rssServerOriginUrl')
+    .replace("iconUrl: weweRssServerOriginUrl\n        ? `${weweRssServerOriginUrl}/favicon.ico`\n        : 'https://r2-assets.111965.xyz/wewe-rss.png',", "iconUrl: '/favicon.ico',");
+  write(file, source);
+}
 
 // Remove the retired third-party login relay as the server default.
 replace(
