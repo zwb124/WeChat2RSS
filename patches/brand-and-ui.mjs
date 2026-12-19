@@ -294,6 +294,23 @@ replace('apps/web/src/pages/feeds/index.tsx', 'className="flex-1 h-full flex fle
 replace('apps/web/src/pages/accounts/index.tsx', '<div>\n      <div className="flex justify-between m-4">', '<div className="w2r-accounts-page">\n      <div className="flex justify-between m-4 w2r-page-header">');
 replace('apps/web/src/pages/login/index.tsx', 'className="m-auto mt-[10vh] flex w-full max-w-sm flex-col gap-4 rounded-large bg-content1 px-8 pb-10 pt-6 shadow-small"', 'className="w2r-login-page flex flex-col gap-4"');
 
+// Replace inherited export metadata and make feed actions read as first-party UI.
+replace(
+  'apps/web/src/pages/feeds/index.tsx',
+  '<title>WeWeRSS 所有订阅源</title>',
+  '<title>WeChat2RSS 全部订阅源</title>',
+);
+replace(
+  'apps/web/src/pages/feeds/index.tsx',
+  "link.download = 'WeWeRSS-All.opml';",
+  "link.download = 'WeChat2RSS-All.opml';",
+);
+replace(
+  'apps/web/src/pages/feeds/index.tsx',
+  "const handleConfirm = async () => {\n    console.log('wxsLink', wxsLink);\n    // TODO show operation in progress",
+  "const handleConfirm = async () => {\n    // Process each shared article URL and report each result.");
+
+
 function replaceAllInFile(file, before, after) {
   const value = read(file);
   if (!value.includes(before)) throw new Error(`Brand patch anchor not found in ${file}: ${before}`);
