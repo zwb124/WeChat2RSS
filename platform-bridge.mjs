@@ -84,7 +84,7 @@ async function renewJar(jar) {
   let data = {};
   try { data = JSON.parse(body); } catch {}
   const code = Number(data && (data.errCode ?? data.errcode) || 0);
-  if (code !== 0) throw new Error((data && (data.errMsg || data.errmsg)) || '微信读书拒绝续期 Cookie');
+  if (code !== 0) { const error = new Error((data && (data.errMsg || data.errmsg)) || '微信读书拒绝续期 Cookie'); error.status = response.status; error.wereadCode = code; throw error; }
   return cookieString(jar);
 }
 async function verifyJar(jar) {
@@ -294,7 +294,9 @@ const server = http.createServer(async (req, res) => {
     }
     return send(res, 404, { message: 'Not found' });
   } catch (error) {
-    return send(res, authError(error), { message: error.message });
+    const status = authError(error);
+    console.error('[WeChat2RSS] ' + req.method + ' ' + url.pathname + ' failed (HTTP ' + Number(error.status || status) + ', WeRead code ' + Number(error.wereadCode || 0) + '): ' + error.message);
+    return send(res, status, { message: error.message });
   }
 });
 server.listen(PORT, HOST, () => {
