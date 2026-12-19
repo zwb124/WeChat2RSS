@@ -287,6 +287,52 @@ button, input, textarea { font: inherit; }
 }
 `);
 
+
+/* Dedicated account center styles. */
+fs.appendFileSync(path.join(root, 'apps/web/src/index.css'), String.raw`
+.w2r-accounts-page { padding:26px !important; min-height:420px; }
+.w2r-account-intro { display:flex; align-items:center; justify-content:space-between; gap:20px; padding:2px 2px 24px; border-bottom:1px solid var(--w2r-line); }
+.w2r-section-kicker { color:#94a0b2; font-size:9px; font-weight:800; letter-spacing:1.6px; margin-bottom:7px; }
+.w2r-account-intro h2 { margin:0; font-size:20px; line-height:1.35; color:#19243a; font-weight:750; }
+.w2r-account-intro p { margin:7px 0 0; color:#8993a4; font-size:12px; }
+.w2r-account-stats { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:13px; padding:20px 0; }
+.w2r-stat-card { display:flex; flex-direction:column; gap:7px; padding:17px 19px; border:1px solid #edf0f5; border-radius:13px; background:linear-gradient(145deg,#fff,#fafbfe); }
+.w2r-stat-card span { color:#8993a4; font-size:11px; }
+.w2r-stat-card strong { color:#1e2a40; font-size:25px; line-height:1.2; font-weight:750; }
+.w2r-stat-card strong.w2r-stat-online { color:#15966b; font-size:17px; padding:4px 0; }
+.w2r-stat-card small { color:#a0a9b7; font-size:10px; }
+.w2r-account-table { border:1px solid #edf0f5; border-radius:14px; overflow:hidden; padding:0 16px 12px; }
+.w2r-table-heading { display:flex; align-items:center; justify-content:space-between; padding:17px 2px 13px; }
+.w2r-table-heading h3 { margin:0; color:#253149; font-size:14px; font-weight:700; }
+.w2r-table-heading p { margin:4px 0 0; color:#98a1b0; font-size:10px; }
+.w2r-refresh-label { color:#8995a7; font-size:10px; }
+.w2r-account-table thead th { height:39px; background:#f7f9fc !important; }
+.w2r-account-table tbody td { height:57px; border-bottom:1px solid #f0f2f6; }
+.w2r-account-id { color:#8994a5; font-family:ui-monospace,monospace; font-size:11px; }
+.w2r-account-name { color:#344158; font-size:12px; }
+.w2r-account-actions { display:flex; align-items:center; gap:7px; }
+.w2r-empty-state { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:7px; padding:48px 12px; color:#9aa5b5; }
+.w2r-empty-state span { display:grid; place-items:center; width:42px; height:42px; margin-bottom:4px; border-radius:14px; background:#f0f4fb; color:#6f8fca; font-size:19px; }
+.w2r-empty-state strong { color:#536176; font-size:13px; }
+.w2r-empty-state p { margin:0; font-size:11px; }
+.w2r-qr-heading { padding:22px 24px 8px; font-size:16px; color:#202c42; }
+.w2r-qr-content { display:flex; flex-direction:column; align-items:center; padding:0 10px 22px; text-align:center; }
+.w2r-qr-content > p { margin:0 0 17px; color:#8994a5; font-size:12px; }
+.w2r-qr-frame { position:relative; display:grid; place-items:center; padding:17px; border:1px solid #e9edf4; border-radius:16px; background:#fff; }
+.w2r-qr-overlay { position:absolute; z-index:1; inset:0; display:grid; place-items:center; padding:15px; border-radius:16px; background:#fffffff0; color:#d14b4b; font-size:13px; }
+.w2r-qr-loading { display:flex; align-items:center; gap:10px; min-height:220px; color:#8792a3; font-size:12px; }
+.w2r-qr-status { margin-top:15px; color:#3d4c65; font-size:12px; font-weight:650; }
+.w2r-qr-tip { margin-top:8px; color:#a2aab7; font-size:10px; }
+@media (max-width:700px) {
+  .w2r-accounts-page { padding:15px !important; }
+  .w2r-account-intro { align-items:flex-start; flex-direction:column; }
+  .w2r-account-stats { grid-template-columns:1fr; gap:8px; }
+  .w2r-stat-card { padding:12px 15px; }
+  .w2r-stat-card strong { font-size:20px; }
+  .w2r-account-table { overflow-x:auto; padding:0 10px 10px; }
+}
+`);
+
 // Add stable page hooks while preserving the existing data/query behavior.
 replace('apps/web/src/pages/feeds/index.tsx', 'className="h-full flex justify-between"', 'className="w2r-feeds-page"');
 replace('apps/web/src/pages/feeds/index.tsx', 'className="w-64 p-4 h-full"', 'className="w2r-source-sidebar"');
