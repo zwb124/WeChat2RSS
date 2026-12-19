@@ -1,10 +1,10 @@
 # WeChat2RSS
 
-将微信公众号文章转换为 RSS。项目基于 [WeWe RSS](https://github.com/cooderl/wewe-rss) v2.6.1，并在 Docker 镜像中加入本地微信读书登录与 Cookie 自动续期桥接服务。
+将微信公众号文章转换为 RSS。WeChat2RSS 是独立维护的自托管服务，提供公众号订阅、文章抓取、RSS 输出，以及本地微信读书扫码登录与 Cookie 自动续期。
 
 ## 当前版本
 
-- 应用上游：WeWe RSS v2.6.1
+- 应用源码：随本仓库维护，Docker 构建不依赖外部源码仓库
 - 数据库：SQLite（单容器）
 - RSS：全文模式
 - 镜像架构：linux/amd64、linux/arm64
@@ -12,7 +12,7 @@
 - 数据目录：/app/data
 - 微信读书认证：本地扫码登录，直接访问微信读书接口
 
-> 上游 WeWe RSS 已归档。本项目固定使用 v2.6.1，并维护独立的部署层与认证桥接层，不会自动追踪上游变更。
+> 应用源码随本仓库版本管理；构建过程不需要访问第三方应用源码仓库。
 
 ## 快速启动
 
@@ -53,7 +53,7 @@ docker run -d \
 | 变量 | 说明 |
 | --- | --- |
 | `DATABASE_TYPE` | 固定使用 `sqlite` |
-| `DATABASE_URL` | 默认 `file:../data/wewe-rss.db`，一般无需修改 |
+| `DATABASE_URL` | 默认 `file:../data/wechat2rss.db`，一般无需修改 |
 | `AUTH_CODE` | 管理接口授权码，请自行设置强随机值 |
 | `FEED_MODE` | 设置为 `fulltext` 输出全文 |
 | `SERVER_ORIGIN_URL` | 对外访问地址，用于生成 RSS 中的完整链接 |
@@ -85,6 +85,6 @@ GitHub Actions 构建并推送 `linux/amd64` 和 `linux/arm64` 镜像。发布�
 3. 全文模式会增加抓取和 RSS 响应的资源消耗。
 4. 请遵守微信公众号内容版权、平台条款及当地法律法规。
 
-## 上游与许可
+## 开源许可
 
-本项目基于 [cooderl/wewe-rss](https://github.com/cooderl/wewe-rss) v2.6.1。上游应用按其 MIT License 分发；本仓库包含的桥接代码和构建配置请以仓库 LICENSE 及各文件说明为准。
+随仓库分发的应用源码保留其原始 MIT 许可证文本，见 `vendor/app/LICENSE`。WeChat2RSS 的独立修改、部署配置与桥接代码由本项目维护。
