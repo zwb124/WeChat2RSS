@@ -17,24 +17,7 @@ function replace(file, before, after) {
   write(file, value.replace(before, after));
 }
 
-// Package metadata
-{
-  const file = 'package.json';
-  const data = JSON.parse(read(file));
-  data.name = 'wechat2rss';
-  delete data.author;
-  data.description = 'A self-hosted RSS service for WeChat Official Accounts.';
-  write(file, JSON.stringify(data, null, 2) + '\n');
-}
-{
-  const file = 'apps/web/package.json';
-  const data = JSON.parse(read(file));
-  data.name = 'wechat2rss-web';
-  data.version = '1.0.0';
-  write(file, JSON.stringify(data, null, 2) + '\n');
-}
-
-// Product identity, favicon and platform bridge defaults are first-party source.
+// Package metadata is maintained directly in the vendored first-party manifests.
 
 // Independent navigation and product shell.
 write('apps/web/src/components/Nav.tsx', `import { NavLink, useLocation } from 'react-router-dom';

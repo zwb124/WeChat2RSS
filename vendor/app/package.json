@@ -1,9 +1,8 @@
 {
-  "name": "wewe-rss",
-  "version": "2.6.1",
+  "name": "wechat2rss",
+  "version": "1.0.0",
   "private": true,
-  "author": "cooderl <cooder@111965.xyz>",
-  "description": "",
+  "description": "A self-hosted RSS service for WeChat Official Accounts.",
   "main": "index.js",
   "engines": {
     "node": ">=20.9.0",
