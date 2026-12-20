@@ -12,9 +12,9 @@
   "scripts": {
     "dev": "pnpm run --parallel dev",
     "build:server": "pnpm --filter server build",
-    "build:web": "pnpm --filter web build",
+    "build:web": "pnpm --filter wechat2rss-web build",
     "start:server": "pnpm --filter server start:prod",
-    "start:web": "pnpm --filter web start",
+    "start:web": "pnpm --filter wechat2rss-web start",
     "fmt": "prettier --write .",
     "fmt.check": "prettier --check ."
   },
