@@ -415,3 +415,38 @@ function replaceAllInFile(file, before, after) {
 }
 
 console.log('[WeChat2RSS] independent product branding and interface applied');
+
+
+/* Independent article list presentation. */
+fs.appendFileSync(path.join(root, 'apps/web/src/index.css'), String.raw`
+/* Article reading list */
+.w2r-article-list { min-height:420px; padding:8px 10px 24px; }
+.w2r-article-list-head { display:flex; align-items:flex-end; justify-content:space-between; gap:16px; padding:13px 8px 18px; border-bottom:1px solid var(--w2r-line); }
+.w2r-article-list-head h2 { margin:0; color:#1e2a40; font-size:18px; font-weight:750; letter-spacing:-.3px; }
+.w2r-article-count { color:#929daf; font-size:11px; padding-bottom:3px; }
+.w2r-article-items { display:flex; flex-direction:column; }
+.w2r-article-row { display:flex; align-items:center; gap:15px; min-height:82px; padding:15px 10px; border-bottom:1px solid #edf0f5; transition:background .16s ease; }
+.w2r-article-row:hover { background:#f8faff; }
+.w2r-article-marker { width:34px; height:34px; flex:0 0 34px; display:grid; place-items:center; border-radius:11px; background:#eef4ff; }
+.w2r-article-marker span { width:9px; height:9px; border-radius:3px; background:#5284df; box-shadow:0 0 0 4px #dce8ff; }
+.w2r-article-copy { min-width:0; flex:1; }
+.w2r-article-title { display:block; overflow:hidden; color:#29364d; font-size:13px; line-height:1.6; font-weight:650; text-decoration:none; text-overflow:ellipsis; white-space:nowrap; }
+.w2r-article-title:hover { color:#2563eb; }
+.w2r-article-meta { display:flex; align-items:center; flex-wrap:wrap; gap:10px; margin-top:7px; color:#98a2b2; font-size:10px; }
+.w2r-article-meta span { padding-left:10px; border-left:1px solid #e2e7ef; }
+.w2r-article-open { display:grid; place-items:center; width:30px; height:30px; flex:0 0 30px; border:1px solid #edf0f5; border-radius:9px; color:#8b98ab; text-decoration:none; font-size:15px; }
+.w2r-article-open:hover { border-color:#cbdaf8; background:#f0f5ff; color:#2563eb; }
+.w2r-article-pagination { display:flex; justify-content:center; padding:22px 0 8px; color:#a0a9b7; font-size:10px; }
+.w2r-load-more { min-width:150px; border:1px solid #e7ecf5; background:#fff !important; color:#52627b !important; font-size:11px; }
+.w2r-article-state,.w2r-article-empty { min-height:380px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; color:#8e9aac; text-align:center; }
+.w2r-article-state strong,.w2r-article-empty strong { color:#536176; font-size:13px; }
+.w2r-article-state span,.w2r-article-empty span { color:#9aa5b5; font-size:11px; }
+.w2r-article-empty-icon { display:grid; place-items:center; width:48px; height:48px; margin-bottom:5px; border-radius:15px; background:#edf3ff; color:#4778d0; font-size:20px; font-weight:750; }
+@media(max-width:640px) {
+ .w2r-article-list { padding:4px 0 18px; }
+ .w2r-article-row { gap:10px; padding:13px 5px; }
+ .w2r-article-marker { width:29px; height:29px; flex-basis:29px; }
+ .w2r-article-title { white-space:normal; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+ .w2r-article-open { width:27px; height:27px; flex-basis:27px; }
+}
+`);
