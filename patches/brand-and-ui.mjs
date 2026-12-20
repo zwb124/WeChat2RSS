@@ -365,12 +365,31 @@ fs.appendFileSync(path.join(root, 'apps/web/src/index.css'), String.raw`
 }
 `);
 
+
+/* Access-code login page. */
+fs.appendFileSync(path.join(root, 'apps/web/src/index.css'), String.raw`
+.w2r-login-page { width:min(440px,calc(100% - 32px)); margin:8vh auto; padding:32px; border:1px solid #e8ecf3; border-radius:19px; background:#fff; box-shadow:0 18px 60px #1d2c4a10; }
+.w2r-login-brand { display:flex; align-items:center; gap:12px; padding-bottom:28px; border-bottom:1px solid #edf0f5; }
+.w2r-login-mark { display:grid; place-items:center; width:42px; height:42px; border-radius:14px; background:linear-gradient(145deg,#2d8cff,#2355d9); color:#fff; font-size:21px; font-weight:800; }
+.w2r-login-brand div { display:flex; flex-direction:column; gap:3px; }
+.w2r-login-brand strong { color:#1b2940; font-size:16px; }
+.w2r-login-brand small { color:#96a0af; font-size:10px; }
+.w2r-login-heading { padding:26px 0 8px; }
+.w2r-login-heading > span { color:#8c9ab0; font-size:9px; font-weight:800; letter-spacing:1.7px; }
+.w2r-login-heading h2 { margin:8px 0; color:#1c2940; font-size:23px; font-weight:750; }
+.w2r-login-heading p { margin:0; color:#8792a3; font-size:12px; line-height:1.8; }
+.w2r-login-form { display:flex; flex-direction:column; gap:17px; padding-top:18px; }
+.w2r-login-submit { width:100%; height:44px; border-radius:10px; font-weight:650; }
+.w2r-login-footer { padding-top:25px; text-align:center; color:#a2aab7; font-size:10px; }
+@media (max-width:560px) { .w2r-login-page { margin:5vh auto; padding:24px 20px; } }
+`);
+
 // Add stable page hooks while preserving the existing data/query behavior.
 replace('apps/web/src/pages/feeds/index.tsx', 'className="h-full flex justify-between"', 'className="w2r-feeds-page"');
 replace('apps/web/src/pages/feeds/index.tsx', 'className="w-64 p-4 h-full"', 'className="w2r-source-sidebar"');
 replace('apps/web/src/pages/feeds/index.tsx', 'className="flex-1 h-full flex flex-col"', 'className="w2r-feed-main"');
 // The account page now owns its complete WeChat2RSS layout and does not need a wrapper patch.
-replace('apps/web/src/pages/login/index.tsx', 'className="m-auto mt-[10vh] flex w-full max-w-sm flex-col gap-4 rounded-large bg-content1 px-8 pb-10 pt-6 shadow-small"', 'className="w2r-login-page flex flex-col gap-4"');
+// Login page markup is maintained as first-party WeChat2RSS source.
 
 // Replace inherited export metadata and make feed actions read as first-party UI.
 replace(
