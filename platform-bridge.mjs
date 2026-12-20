@@ -133,10 +133,33 @@ function decodeBiz(value) {
 async function getMpInfo(articleUrl, cookie, accountId) {
   let parsedUrl;
   try { parsedUrl = new URL(articleUrl); } catch { throw new Error('公众号文章链接格式不正确'); }
-  if (parsedUrl.protocol !== 'https:' || parsedUrl.hostname !== 'mp.weixin.qq.com' || !parsedUrl.pathname.startsWith('/s')) {
+  if (
+    parsedUrl.protocol !== 'https:' ||
+    parsedUrl.hostname !== 'mp.weixin.qq.com' ||
+    !/^\/s(?:\/|$)/.test(parsedUrl.pathname)
+  ) {
     throw new Error('只支持 https://mp.weixin.qq.com/s/... 格式的公众号文章链接');
   }
-  const page = await fetch(parsedUrl, { headers: { 'User-Agent': UA }, redirect: 'follow' });
+
+  // The tRPC client has a 15-second timeout. Keep public article-page lookup
+  // shorter so a slow WeChat response cannot leave the bridge request hanging.
+  const pageController = new AbortController();
+  const pageTimer = setTimeout(() => pageController.abort(), 12000);
+  let page;
+  try {
+    page = await fetch(parsedUrl, {
+      headers: { 'User-Agent': UA },
+      redirect: 'follow',
+      signal: pageController.signal,
+    });
+  } catch (error) {
+    if (error && error.name === 'AbortError') {
+      throw new Error('读取公众号文章超时，请稍后重试');
+    }
+    throw error;
+  } finally {
+    clearTimeout(pageTimer);
+  }
   const finalUrl = new URL(page.url || parsedUrl.href);
   if (finalUrl.protocol !== 'https:' || finalUrl.hostname !== 'mp.weixin.qq.com') {
     throw new Error('公众号文章链接跳转到了不受支持的域名');
