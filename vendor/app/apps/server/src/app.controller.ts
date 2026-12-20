@@ -38,9 +38,6 @@ export class AppController {
     return {
       wechat2rssServerOriginUrl,
       enabledAuthCode: !!code,
-      iconUrl: wechat2rssServerOriginUrl
-        ? `${wechat2rssServerOriginUrl}/favicon.ico`
-        : 'https://r2-assets.111965.xyz/wewe-rss.png',
     };
   }
 }
