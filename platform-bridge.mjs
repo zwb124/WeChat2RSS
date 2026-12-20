@@ -151,7 +151,8 @@ async function getMpInfo(articleUrl, cookie, accountId) {
   if (!numericId) throw new Error('无法从文章链接解析公众号标识，请确认这是 mp.weixin.qq.com 的公众号文章链接');
   const mpId = 'MP_WXS_' + numericId;
   const refreshed = await refreshAccountCookie(cookie, accountId);
-  const infoResponse = await request(BASE + '/web/book/info?bookId=' + encodeURIComponent(mpId), {}, jarFromString(refreshed));
+  const jar = jarFromString(refreshed);
+  const infoResponse = await request(BASE + '/web/book/info?bookId=' + encodeURIComponent(mpId), {}, jar);
   const info = await jsonResponse(infoResponse).catch((error) => {
     if (Number(error.status) === 401 || Number(error.status) === 429) throw error;
     return {};
@@ -162,7 +163,7 @@ async function getMpInfo(articleUrl, cookie, accountId) {
   const intro = book.intro || book.description || meta(html, 'og:description') || '';
   return {
     data: [{ id: mpId, cover, name, intro, updateTime: Math.floor(Date.now() / 1000) }],
-    cookie: refreshed,
+    cookie: cookieString(jar),
   };
 }
 async function getArticles(mpId, page, cookie, accountId) {
