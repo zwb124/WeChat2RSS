@@ -29,6 +29,7 @@ const AccountPage = () => {
     {
       refetchIntervalInBackground: false,
       enabled: !!loginData?.uuid && isOpen,
+      refetchInterval: 2000,
       async onSuccess(result) {
         if (result.vid && result.token) {
           const name = result.username!;
