@@ -313,11 +313,7 @@ replace('apps/web/src/pages/feeds/index.tsx', 'className="flex-1 h-full flex fle
 // The account page now owns its complete WeChat2RSS layout and does not need a wrapper patch.
 // Login page markup is maintained as first-party WeChat2RSS source.
 
-// OPML export metadata is maintained directly in the first-party feed page source.
-replace(
-  'apps/web/src/pages/feeds/index.tsx',
-  "const handleConfirm = async () => {\n    console.log('wxsLink', wxsLink);\n    // TODO show operation in progress",
-  "const handleConfirm = async () => {\n    // Process each shared article URL and report each result.");
+// Feed page behavior and metadata are maintained directly in first-party source.
 
 
 
