@@ -2,7 +2,7 @@ name: Build and publish Docker image
 
 on:
   push:
-    branches: [main, 'feature/direct-weread-auth', 'feat/independent-brand-redesign']
+    branches: [main, 'feat/independent-brand-redesign']
     tags: ["v*"]
   workflow_dispatch:
 
