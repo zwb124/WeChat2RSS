@@ -147,7 +147,7 @@ async function getMpInfo(articleUrl, cookie, accountId) {
   try { biz = new URL(page.url || articleUrl).searchParams.get('__biz') || ''; } catch {}
   if (!biz) biz = (html.match(/__biz=([A-Za-z0-9+/_=-]+)/) || [])[1] || '';
   const directId = (html.match(/MP_WXS_\d+/) || [])[0] || '';
-  const numericId = directId ? directId.slice(8) : decodeBiz(biz);
+  const numericId = directId ? directId.slice('MP_WXS_'.length) : decodeBiz(biz);
   if (!numericId) throw new Error('无法从文章链接解析公众号标识，请确认这是 mp.weixin.qq.com 的公众号文章链接');
   const mpId = 'MP_WXS_' + numericId;
   const refreshed = await refreshAccountCookie(cookie, accountId);
