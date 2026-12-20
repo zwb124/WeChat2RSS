@@ -49,7 +49,21 @@ export class TrpcService {
     this.request = Axios.create({ baseURL: url, timeout: 15 * 1e3 });
 
     this.request.interceptors.response.use(
-      (response) => {
+      async (response) => {
+        // The local WeChat2RSS bridge returns refreshed WeRead cookies on successful
+        // account requests. Persist them so renewal survives container restarts.
+        const accountId = (response.config.headers as any)?.xid;
+        const refreshedCookie = response.headers['x-wechat2rss-cookie'];
+        if (accountId && refreshedCookie) {
+          try {
+            await this.prismaService.account.update({
+              where: { id: String(accountId) },
+              data: { token: decodeURIComponent(String(refreshedCookie)) },
+            });
+          } catch (error) {
+            this.logger.error('保存自动续期后的微信读书 Cookie 失败', error);
+          }
+        }
         return response;
       },
       async (error) => {
