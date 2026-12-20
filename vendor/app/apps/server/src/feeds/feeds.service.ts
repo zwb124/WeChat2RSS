@@ -135,18 +135,25 @@ export class FeedsService {
   }
 
   async tryGetContent(id: string) {
-    let content = mpCache.get(id);
-    if (content) {
-      return content;
+    const cached = mpCache.get(id);
+    if (cached) {
+      return cached;
     }
-    const url = `https://mp.weixin.qq.com/s/${id}`;
-    content = await this.getHtmlByUrl(url).catch((e) => {
-      this.logger.error(`getHtmlByUrl(${url}) error: ${e.message}`);
 
+    const url = `https://mp.weixin.qq.com/s/${id}`;
+    try {
+      const content = await this.getHtmlByUrl(url);
+      mpCache.set(id, content);
+      return content;
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : String(error);
+      this.logger.error(`getHtmlByUrl(${url}) error: ${message}`);
+
+      // Do not cache transient network/platform failures. The next RSS refresh
+      // should be able to retry instead of serving a permanent error entry.
       return '获取全文失败，请重试~';
-    });
-    mpCache.set(id, content);
-    return content;
+    }
   }
 
   async renderFeed({
