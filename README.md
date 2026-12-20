@@ -40,7 +40,7 @@ docker run -d \
 
 ## 登录与自动续期
 
-- 扫码流程由容器内的本地桥接服务直接请求 `weread.qq.com`，不再使用上游默认的第三方登录中转服务。
+- 扫码流程由容器内的本地桥接服务直接请求 `weread.qq.com`，不依赖外部登录中转服务。
 - 登录成功后，微信读书 Cookie 保存在现有 SQLite 账号记录中，随数据目录持久化。
 - 从旧版升级到直连认证版后，已有账号保存的是旧中转服务 Token，需要在账号管理中重新扫码一次；同一微信读书账号会覆盖更新原账号凭证，无需重新添加公众号。
 - 采集请求会按需调用微信读书 `/web/login/renewal` 续期接口，并通过 `/web/shelf/sync` 验证登录态。
@@ -58,8 +58,8 @@ docker run -d \
 | `FEED_MODE` | 设置为 `fulltext` 输出全文 |
 | `SERVER_ORIGIN_URL` | 对外访问地址，用于生成 RSS 中的完整链接 |
 | `TZ` | 时区，建议 `Asia/Shanghai` |
-| `CRON_EXPRESSION` | 定时更新 Cron，默认沿用上游设置 |
-| `UPDATE_DELAY_TIME` | 连续更新延迟秒数，默认沿用上游设置 |
+| `CRON_EXPRESSION` | 定时更新 Cron，默认 `35 5,17 * * *` |
+| `UPDATE_DELAY_TIME` | 连续更新延迟秒数，默认 `60` |
 
 ## 数据备份
 
