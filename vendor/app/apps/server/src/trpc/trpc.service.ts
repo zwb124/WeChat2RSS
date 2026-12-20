@@ -52,7 +52,8 @@ export class TrpcService {
       async (response) => {
         // The local WeChat2RSS bridge returns refreshed WeRead cookies on successful
         // account requests. Persist them so renewal survives container restarts.
-        const accountId = (response.config.headers as any)?.xid;
+        const requestHeaders = response.config.headers as any;
+        const accountId = requestHeaders?.get?.('xid') ?? requestHeaders?.xid;
         const refreshedCookie = response.headers['x-wechat2rss-cookie'];
         if (accountId && refreshedCookie) {
           try {
