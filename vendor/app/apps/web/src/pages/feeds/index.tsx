@@ -2,9 +2,6 @@ import {
   Avatar,
   Button,
   Divider,
-  Listbox,
-  ListboxItem,
-  ListboxSection,
   Modal,
   ModalBody,
   ModalContent,
@@ -18,8 +15,8 @@ import {
 } from '@nextui-org/react';
 import { PlusIcon } from '@web/components/PlusIcon';
 import { trpc } from '@web/utils/trpc';
-import { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useMemo, useState } from 'react';
+import { NavLink, useNavigate, useParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import dayjs from 'dayjs';
 import { serverOriginUrl } from '@web/utils/env';
@@ -69,11 +66,7 @@ const Feeds = () => {
 
   const [wxsLink, setWxsLink] = useState('');
 
-  const [currentMpId, setCurrentMpId] = useState(id || '');
-
-  useEffect(() => {
-    setCurrentMpId(id || '');
-  }, [id]);
+  const currentMpId = id || '';
 
   const handleConfirm = async () => {
     const wxsLinks = [...new Set(
@@ -179,8 +172,8 @@ const Feeds = () => {
 
   return (
     <>
-      <div className="h-full flex justify-between">
-        <div className="w-64 p-4 h-full">
+      <div className="w2r-feeds-page">
+        <div className="w2r-source-sidebar">
           <div className="pb-4 flex justify-between align-middle items-center">
             <Button
               color="primary"
@@ -195,45 +188,43 @@ const Feeds = () => {
             </div>
           </div>
 
-          {feedData?.items ? (
-            <Listbox
-              aria-label="订阅源"
-              emptyContent="暂无订阅"
-              onAction={(key) => setCurrentMpId(key as string)}
+          <nav className="w2r-feed-nav" aria-label="公众号订阅源">
+            <NavLink
+              to="/feeds"
+              end
+              className={({ isActive }) => `w2r-feed-nav-item ${isActive ? 'is-active' : ''}`}
             >
-              <ListboxSection showDivider>
-                <ListboxItem
-                  key={''}
-                  href={`/feeds`}
-                  className={isActive('') ? 'bg-primary-50 text-primary' : ''}
-                  startContent={<Avatar name="ALL"></Avatar>}
-                >
-                  全部
-                </ListboxItem>
-              </ListboxSection>
-
-              <ListboxSection className="overflow-y-auto h-[calc(100vh-260px)]">
-                {feedData?.items.map((item) => {
-                  return (
-                    <ListboxItem
-                      href={`/feeds/${item.id}`}
-                      className={
-                        isActive(item.id) ? 'bg-primary-50 text-primary' : ''
-                      }
-                      key={item.id}
-                      startContent={<Avatar src={item.mpCover}></Avatar>}
-                    >
-                      {item.mpName}
-                    </ListboxItem>
-                  );
-                }) || []}
-              </ListboxSection>
-            </Listbox>
-          ) : (
-            ''
-          )}
+              <span className="w2r-feed-nav-avatar w2r-feed-nav-all">全</span>
+              <span className="w2r-feed-nav-copy">
+                <strong>全部文章</strong>
+                <small>查看所有公众号内容</small>
+              </span>
+              <span className="w2r-feed-nav-count">{feedData?.items.length || 0}</span>
+            </NavLink>
+            {feedData?.items.map((item) => (
+              <NavLink
+                to={`/feeds/${item.id}`}
+                key={item.id}
+                className={({ isActive }) => `w2r-feed-nav-item ${isActive ? 'is-active' : ''}`}
+              >
+                <Avatar className="w2r-feed-nav-avatar" src={item.mpCover} name={item.mpName} />
+                <span className="w2r-feed-nav-copy">
+                  <strong>{item.mpName}</strong>
+                  <small>{item.status === 1 ? '自动更新已开启' : '自动更新已暂停'}</small>
+                </span>
+                <span className={`w2r-feed-nav-status ${item.status === 1 ? 'is-on' : ''}`} />
+              </NavLink>
+            ))}
+            {feedData && feedData.items.length === 0 && (
+              <div className="w2r-feed-nav-empty">
+                <span>＋</span>
+                <strong>还没有订阅源</strong>
+                <small>添加公众号文章链接即可开始</small>
+              </div>
+            )}
+          </nav>
         </div>
-        <div className="flex-1 h-full flex flex-col">
+        <div className="w2r-feed-main">
           <div className="p-4 pb-0 flex justify-between">
             <h3 className="text-medium font-mono flex-1 overflow-hidden text-ellipsis break-keep text-nowrap pr-1">
               {currentMpInfo?.mpName || '全部'}
