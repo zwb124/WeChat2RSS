@@ -46,7 +46,10 @@ export class TrpcService {
         'feed',
       )!.updateDelayTime;
 
-    this.request = Axios.create({ baseURL: url, timeout: 15 * 1e3 });
+    // The local WeChat2RSS bridge may perform Cookie renewal, session verification,
+    // and a WeRead API request sequentially. A 15s client timeout could abort the
+    // bridge after it has already refreshed the Cookie but before it can return it.
+    this.request = Axios.create({ baseURL: url, timeout: 90 * 1e3 });
 
     this.request.interceptors.response.use(
       async (response) => {
@@ -375,7 +378,7 @@ export class TrpcService {
         vid?: number;
         token?: string;
         username?: string;
-      }>(`/api/v2/login/platform/${id}`, { timeout: 120 * 1e3 })
+      }>(`/api/v2/login/platform/${id}`, { timeout: 150 * 1e3 })
       .then((res) => res.data);
   }
 }
