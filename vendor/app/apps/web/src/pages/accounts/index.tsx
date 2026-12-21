@@ -21,7 +21,7 @@ const AccountPage = () => {
   const { mutateAsync: updateAccount } = trpc.account.edit.useMutation({});
   const { mutateAsync: deleteAccount } = trpc.account.delete.useMutation({});
   const { mutateAsync: addAccount } = trpc.account.add.useMutation({});
-  const { mutateAsync: createLoginUrl, data: loginData } =
+  const { mutateAsync: createLoginUrl, data: loginData, reset: resetLoginUrl } =
     trpc.platform.createLoginUrl.useMutation({
       onSuccess(result) {
         if (result.uuid) {
@@ -71,7 +71,7 @@ const AccountPage = () => {
           <h2>微信读书账号</h2>
           <p>管理用于获取公众号文章的登录账号。登录状态和账号启用状态可在此查看。</p>
         </div>
-        <Button color="primary" onPress={() => { onOpen(); createLoginUrl(); }} endContent={<PlusIcon />}>
+        <Button color="primary" onPress={() => { resetLoginUrl(); onOpen(); createLoginUrl(); }} endContent={<PlusIcon />}>
           添加账号
         </Button>
       </section>
