@@ -90,7 +90,16 @@ async function renewJar(jar) {
 async function verifyJar(jar) {
   const response = await request(BASE + '/web/shelf/sync?userVid=&synckey=0', {}, jar);
   const data = await jsonResponse(response);
-  return !!data && typeof data === 'object';
+
+  // An empty shelf is valid, but a successful JSON response without the
+  // documented books array is not sufficient proof of an authenticated session.
+  if (!data || typeof data !== 'object' || !Array.isArray(data.books)) {
+    const error = new Error('微信读书登录状态校验失败：书架接口未返回有效数据，请重新扫码登录');
+    error.status = 502;
+    throw error;
+  }
+
+  return true;
 }
 async function refreshAccountCookie(cookie, accountId) {
   const now = Date.now();
@@ -141,8 +150,8 @@ async function getMpInfo(articleUrl, cookie, accountId) {
     throw new Error('只支持 https://mp.weixin.qq.com/s/... 格式的公众号文章链接');
   }
 
-  // Keep the complete lookup (including response body download) below the
-  // tRPC client's 15-second timeout. Follow only same-host HTTPS redirects:
+  // Bound article-page retrieval independently. The server-side tRPC client
+  // allows 120 seconds for the full bridge operation. Follow only same-host HTTPS redirects:
   // article URLs are user supplied and must not become an SSRF primitive.
   const pageController = new AbortController();
   const pageTimer = setTimeout(() => pageController.abort(), 12000);

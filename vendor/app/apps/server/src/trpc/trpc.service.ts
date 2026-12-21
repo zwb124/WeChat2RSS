@@ -46,9 +46,8 @@ export class TrpcService {
         'feed',
       )!.updateDelayTime;
 
-    // The local WeChat2RSS bridge may perform Cookie renewal, session verification,
-    // and a WeRead API request sequentially. A 15s client timeout could abort the
-    // bridge after it has already refreshed the Cookie but before it can return it.
+    // Cookie renewal, session verification and the WeRead API request can run
+    // sequentially, so allow enough time for the complete bridge operation.
     this.request = Axios.create({ baseURL: url, timeout: 120 * 1e3 });
 
     this.request.interceptors.response.use(
@@ -72,32 +71,30 @@ export class TrpcService {
       },
       async (error) => {
         this.logger.log('error: ', error);
-        const errMsg = error.response?.data?.message || '';
-
-        const id = (error.config.headers as any).xid;
-        if (errMsg.includes('WeReadError401')) {
-          // 账号失效
-          await this.prismaService.account.update({
-            where: { id },
-            data: { status: statusMap.INVALID },
-          });
-          this.logger.error(`账号（${id}）登录失效，已禁用`);
-        } else if (errMsg.includes('WeReadError429')) {
-          //TODO 处理请求频繁
-          this.logger.error(`账号（${id}）请求频繁，打入小黑屋`);
-        }
-
+        const errMsg = String(error.response?.data?.message || error.message || '');
+        const requestHeaders = error.config?.headers as any;
+        const id = requestHeaders?.get?.('xid') ?? requestHeaders?.xid;
         const today = this.getTodayDate();
 
-        const blockedAccounts = blockedAccountsMap.get(today);
-
-        if (Array.isArray(blockedAccounts)) {
+        if (errMsg.includes('WeReadError401')) {
+          // 账号失效
           if (id) {
-            blockedAccounts.push(id);
+            await this.prismaService.account.update({
+              where: { id: String(id) },
+              data: { status: statusMap.INVALID },
+            });
+          }
+          this.logger.error(`账号（${id || '未知'}）登录失效，已禁用`);
+        } else if (errMsg.includes('WeReadError429')) {
+          // 微信读书对单个账号限流：当天暂时排除此账号，避免重试继续命中。
+          const blockedAccounts = blockedAccountsMap.get(today) || [];
+          if (id && !blockedAccounts.includes(String(id))) {
+            blockedAccounts.push(String(id));
           }
           blockedAccountsMap.set(today, blockedAccounts);
+          this.logger.error(`账号（${id || '未知'}）请求频繁，已加入当日限制列表`);
         } else if (errMsg.includes('WeReadError400')) {
-          this.logger.error(`账号（${id}）处理请求参数出错`);
+          this.logger.error(`账号（${id || '未知'}）处理请求参数出错`);
           this.logger.error('WeReadError400: ', errMsg);
           // 10s 后重试
           await new Promise((resolve) => setTimeout(resolve, 10 * 1e3));
