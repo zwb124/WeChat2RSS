@@ -262,10 +262,6 @@ fs.appendFileSync(path.join(root, 'apps/web/src/index.css'), String.raw`
 .w2r-source-sidebar { display:flex; flex-direction:column; }
 .w2r-source-sidebar > div:first-child { gap:12px; }
 .w2r-source-sidebar button { border-radius:9px; font-weight:650; }
-.w2r-source-sidebar [role="listbox"] { gap:5px; }
-.w2r-source-sidebar [role="option"] { min-height:48px; border-radius:10px; color:#536176; font-size:12px; }
-.w2r-source-sidebar [role="option"][aria-selected="true"] { background:#edf4ff !important; color:#245fcb !important; }
-.w2r-source-sidebar [role="option"] img { border-radius:9px; }
 .w2r-feed-main { display:flex; flex-direction:column; }
 .w2r-feed-main > div:first-child { flex-wrap:wrap; gap:12px; }
 .w2r-feed-main > div:first-child h3 { color:#202c42; font-size:16px; font-weight:750; }
