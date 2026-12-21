@@ -141,17 +141,39 @@ async function getMpInfo(articleUrl, cookie, accountId) {
     throw new Error('只支持 https://mp.weixin.qq.com/s/... 格式的公众号文章链接');
   }
 
-  // The tRPC client has a 15-second timeout. Keep public article-page lookup
-  // shorter so a slow WeChat response cannot leave the bridge request hanging.
+  // Keep the complete lookup (including response body download) below the
+  // tRPC client's 15-second timeout. Follow only same-host HTTPS redirects:
+  // article URLs are user supplied and must not become an SSRF primitive.
   const pageController = new AbortController();
   const pageTimer = setTimeout(() => pageController.abort(), 12000);
   let page;
+  let pageUrl = parsedUrl;
+  let html = '';
   try {
-    page = await fetch(parsedUrl, {
-      headers: { 'User-Agent': UA },
-      redirect: 'follow',
-      signal: pageController.signal,
-    });
+    for (let redirects = 0; redirects <= 5; redirects += 1) {
+      page = await fetch(pageUrl, {
+        headers: { 'User-Agent': UA },
+        redirect: 'manual',
+        signal: pageController.signal,
+      });
+
+      if (page.status >= 300 && page.status < 400) {
+        const location = page.headers.get('location');
+        if (!location) throw new Error('公众号文章跳转缺少目标地址');
+        const nextUrl = new URL(location, pageUrl);
+        if (
+          nextUrl.protocol !== 'https:' ||
+          nextUrl.hostname !== 'mp.weixin.qq.com'
+        ) {
+          throw new Error('公众号文章链接跳转到了不受支持的域名');
+        }
+        pageUrl = nextUrl;
+        continue;
+      }
+
+      html = await page.text();
+      break;
+    }
   } catch (error) {
     if (error && error.name === 'AbortError') {
       throw new Error('读取公众号文章超时，请稍后重试');
@@ -160,12 +182,11 @@ async function getMpInfo(articleUrl, cookie, accountId) {
   } finally {
     clearTimeout(pageTimer);
   }
-  const finalUrl = new URL(page.url || parsedUrl.href);
-  if (finalUrl.protocol !== 'https:' || finalUrl.hostname !== 'mp.weixin.qq.com') {
-    throw new Error('公众号文章链接跳转到了不受支持的域名');
+
+  if (!page || (page.status >= 300 && page.status < 400)) {
+    throw new Error('公众号文章跳转次数过多');
   }
   if (!page.ok) throw new Error('无法读取公众号文章链接（HTTP ' + page.status + '）');
-  const html = await page.text();
   let biz = '';
   try { biz = new URL(page.url || articleUrl).searchParams.get('__biz') || ''; } catch {}
   if (!biz) biz = (html.match(/__biz=([A-Za-z0-9+/_=-]+)/) || [])[1] || '';
