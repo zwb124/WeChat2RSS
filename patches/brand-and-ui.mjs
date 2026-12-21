@@ -306,14 +306,7 @@ fs.appendFileSync(path.join(root, 'apps/web/src/index.css'), String.raw`
 @media (max-width:560px) { .w2r-login-page { margin:5vh auto; padding:24px 20px; } }
 `);
 
-// Add stable page hooks while preserving the existing data/query behavior.
-replace('apps/web/src/pages/feeds/index.tsx', 'className="h-full flex justify-between"', 'className="w2r-feeds-page"');
-replace('apps/web/src/pages/feeds/index.tsx', 'className="w-64 p-4 h-full"', 'className="w2r-source-sidebar"');
-replace('apps/web/src/pages/feeds/index.tsx', 'className="flex-1 h-full flex flex-col"', 'className="w2r-feed-main"');
-// The account page now owns its complete WeChat2RSS layout and does not need a wrapper patch.
-// Login page markup is maintained as first-party WeChat2RSS source.
-
-// Feed page behavior and metadata are maintained directly in first-party source.
+// Feed, account, and login page markup is maintained directly in first-party source.
 
 
 
@@ -352,4 +345,26 @@ fs.appendFileSync(path.join(root, 'apps/web/src/index.css'), String.raw`
  .w2r-article-title { white-space:normal; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
  .w2r-article-open { width:27px; height:27px; flex-basis:27px; }
 }
+`);
+
+
+/* First-party subscription navigation */
+fs.appendFileSync(path.join(root, 'apps/web/src/index.css'), String.raw`
+.w2r-feed-nav { display:flex; flex-direction:column; gap:5px; height:calc(100% - 75px); overflow-y:auto; padding:3px 2px 12px; }
+.w2r-feed-nav-item { display:flex; align-items:center; gap:11px; min-width:0; padding:10px 9px; border:1px solid transparent; border-radius:12px; color:#59667b; text-decoration:none; transition:background .16s ease,border-color .16s ease,color .16s ease; }
+.w2r-feed-nav-item:hover { background:#f7f9fd; color:#26364f; }
+.w2r-feed-nav-item.is-active { background:#eff5ff; border-color:#dce8ff; color:#2459b5; }
+.w2r-feed-nav-avatar { width:36px !important; height:36px !important; flex:0 0 36px; border-radius:11px !important; }
+.w2r-feed-nav-all { display:grid; place-items:center; background:#eaf1ff; color:#3973cf; font-size:15px; font-weight:750; }
+.w2r-feed-nav-copy { display:flex; flex-direction:column; gap:4px; min-width:0; flex:1; }
+.w2r-feed-nav-copy strong { overflow:hidden; color:inherit; font-size:12px; font-weight:650; text-overflow:ellipsis; white-space:nowrap; }
+.w2r-feed-nav-copy small { overflow:hidden; color:#9aa4b3; font-size:9px; text-overflow:ellipsis; white-space:nowrap; }
+.w2r-feed-nav-count { display:grid; place-items:center; min-width:22px; height:22px; padding:0 6px; border-radius:7px; background:#f0f3f8; color:#8290a4; font-size:10px; }
+.w2r-feed-nav-status { width:6px; height:6px; flex:0 0 6px; border-radius:50%; background:#d7a34c; }
+.w2r-feed-nav-status.is-on { background:#30b783; box-shadow:0 0 0 3px #30b7831c; }
+.w2r-feed-nav-empty { display:flex; flex-direction:column; align-items:center; gap:8px; padding:42px 8px; color:#9aa5b5; text-align:center; }
+.w2r-feed-nav-empty span { display:grid; place-items:center; width:34px; height:34px; border-radius:11px; background:#f0f4fb; color:#5482d1; font-size:20px; }
+.w2r-feed-nav-empty strong { color:#59677d; font-size:11px; }
+.w2r-feed-nav-empty small { color:#a0a9b7; font-size:9px; }
+@media(max-width:900px) { .w2r-feed-nav { height:auto; max-height:180px; } }
 `);
