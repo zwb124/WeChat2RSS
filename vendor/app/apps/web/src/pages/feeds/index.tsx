@@ -120,10 +120,6 @@ const Feeds = () => {
     onClose();
   };
 
-  const isActive = (key: string) => {
-    return currentMpId === key;
-  };
-
   const currentMpInfo = useMemo(() => {
     return feedData?.items.find((item) => item.id === currentMpId);
   }, [currentMpId, feedData?.items]);
