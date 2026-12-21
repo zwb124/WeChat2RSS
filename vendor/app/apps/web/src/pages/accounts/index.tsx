@@ -9,11 +9,13 @@ import dayjs from 'dayjs';
 import { StatusDropdown } from '@web/components/StatusDropdown';
 import { trpc } from '@web/utils/trpc';
 import { statusMap } from '@web/constants';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 const AccountPage = () => {
   const { isOpen, onOpen, onClose, onOpenChange } = useDisclosure();
   const [count, setCount] = useState(0);
+  const loginHandled = useRef(false);
+  const lastLoginMessage = useRef('');
   const { refetch, data, isFetching } = trpc.account.list.useQuery({});
   const queryUtils = trpc.useUtils();
   const { mutateAsync: updateAccount } = trpc.account.edit.useMutation({});
@@ -21,7 +23,13 @@ const AccountPage = () => {
   const { mutateAsync: addAccount } = trpc.account.add.useMutation({});
   const { mutateAsync: createLoginUrl, data: loginData } =
     trpc.platform.createLoginUrl.useMutation({
-      onSuccess(result) { if (result.uuid) setCount(60); },
+      onSuccess(result) {
+        if (result.uuid) {
+          loginHandled.current = false;
+          lastLoginMessage.current = '';
+          setCount(600);
+        }
+      },
     });
 
   const { data: loginResult } = trpc.platform.getLoginResult.useQuery(
@@ -31,13 +39,15 @@ const AccountPage = () => {
       enabled: !!loginData?.uuid && isOpen,
       refetchInterval: 2000,
       async onSuccess(result) {
-        if (result.vid && result.token) {
+        if (result.vid && result.token && !loginHandled.current) {
+          loginHandled.current = true;
           const name = result.username!;
           await addAccount({ id: `${result.vid}`, name, token: result.token });
           onClose();
           toast.success('账号添加成功', { description: `${name}（${result.vid}）` });
           refetch();
-        } else if (result.message) {
+        } else if (result.message && lastLoginMessage.current !== result.message) {
+          lastLoginMessage.current = result.message;
           toast.error(`登录失败：${result.message}`);
         }
       },
