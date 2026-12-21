@@ -246,6 +246,15 @@ async function getArticles(mpId, page, cookie, accountId) {
   return { data: articles, cookie: cookieString(jar) };
 }
 async function createLogin() {
+  // QR polling stops when the user closes the dialog or the UI countdown ends.
+  // Reclaim abandoned sessions when a new login flow is started.
+  const now = Date.now();
+  for (const [sessionId, session] of loginSessions) {
+    if (now - session.createdAt > 10 * 60 * 1000) {
+      loginSessions.delete(sessionId);
+    }
+  }
+
   const jar = new Map();
   const response = await request(BASE + '/api/auth/getLoginUid', {}, jar);
   const data = await jsonResponse(response);

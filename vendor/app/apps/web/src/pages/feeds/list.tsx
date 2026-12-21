@@ -73,8 +73,16 @@ const ArticleList: FC = () => {
                 {item.title || '未命名文章'}
               </a>
               <div className="w2r-article-meta">
-                <time dateTime={new Date(item.publishTime * 1000).toISOString()}>
-                  {dayjs(item.publishTime * 1e3).format('YYYY年MM月DD日 HH:mm')}
+                <time
+                  dateTime={
+                    Number.isFinite(Number(item.publishTime)) && Number(item.publishTime) > 0
+                      ? new Date(Number(item.publishTime) * 1000).toISOString()
+                      : undefined
+                  }
+                >
+                  {Number.isFinite(Number(item.publishTime)) && Number(item.publishTime) > 0
+                    ? dayjs(Number(item.publishTime) * 1e3).format('YYYY年MM月DD日 HH:mm')
+                    : '发布时间未知'}
                 </time>
                 <span>微信公众号文章</span>
               </div>
