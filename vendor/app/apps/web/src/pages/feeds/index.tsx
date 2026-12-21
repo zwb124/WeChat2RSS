@@ -102,8 +102,15 @@ const Feeds = () => {
           updateTime: item.updateTime,
           status: 1,
         });
-        await refreshMpArticles({ mpId: item.id });
         addedCount += 1;
+
+        try {
+          await refreshMpArticles({ mpId: item.id });
+        } catch (error) {
+          toast.warning(`公众号 ${item.name} 已添加，但首次同步失败`, {
+            description: error instanceof Error ? error.message : '可稍后手动更新文章',
+          });
+        }
         await queryUtils.article.list.reset();
       } catch (error) {
         failedCount += 1;
