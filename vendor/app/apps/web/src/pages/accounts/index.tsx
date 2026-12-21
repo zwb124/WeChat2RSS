@@ -21,33 +21,57 @@ const AccountPage = () => {
   const { mutateAsync: updateAccount } = trpc.account.edit.useMutation({});
   const { mutateAsync: deleteAccount } = trpc.account.delete.useMutation({});
   const { mutateAsync: addAccount } = trpc.account.add.useMutation({});
-  const { mutateAsync: createLoginUrl, data: loginData, reset: resetLoginUrl } =
-    trpc.platform.createLoginUrl.useMutation({
-      onSuccess(result) {
-        if (result.uuid) {
-          loginHandled.current = false;
-          lastLoginMessage.current = '';
-          setCount(600);
-        }
-      },
+  const {
+    mutateAsync: createLoginUrl,
+    data: loginData,
+    reset: resetLoginUrl,
+    isLoading: isCreatingLoginUrl,
+    error: loginUrlError,
+  } = trpc.platform.createLoginUrl.useMutation({
+    onSuccess(result) {
+      if (result.uuid) {
+        loginHandled.current = false;
+        lastLoginMessage.current = '';
+        setCount(600);
+      }
+    },
+  });
+
+  const startLogin = () => {
+    resetLoginUrl();
+    setCount(0);
+    loginHandled.current = false;
+    lastLoginMessage.current = '';
+    createLoginUrl().catch((error) => {
+      toast.error('二维码生成失败', {
+        description: error instanceof Error ? error.message : '请稍后重试',
+      });
     });
+  };
 
   const { data: loginResult } = trpc.platform.getLoginResult.useQuery(
     { id: loginData?.uuid ?? '' },
     {
       refetchIntervalInBackground: false,
-      enabled: !!loginData?.uuid && isOpen,
-      refetchInterval: 2000,
+      enabled: !!loginData?.uuid && isOpen && count > 0,
+      refetchInterval: count > 0 ? 2000 : false,
       async onSuccess(result) {
         if (result.vid && result.token && !loginHandled.current) {
           loginHandled.current = true;
-          const name = result.username!;
-          await addAccount({ id: `${result.vid}`, name, token: result.token });
-          onClose();
-          toast.success('账号添加成功', { description: `${name}（${result.vid}）` });
-          refetch();
+          const name = result.username || String(result.vid);
+          try {
+            await addAccount({ id: `${result.vid}`, name, token: result.token });
+            onClose();
+            toast.success('账号添加成功', { description: `${name}（${result.vid}）` });
+            refetch();
+          } catch (error) {
+            toast.error('扫码成功，但账号保存失败', {
+              description: error instanceof Error ? error.message : '请重新生成二维码后重试',
+            });
+          }
         } else if (result.message && lastLoginMessage.current !== result.message) {
           lastLoginMessage.current = result.message;
+          setCount(0);
           toast.error(`登录失败：${result.message}`);
         }
       },
@@ -71,7 +95,7 @@ const AccountPage = () => {
           <h2>微信读书账号</h2>
           <p>管理用于获取公众号文章的登录账号。登录状态和账号启用状态可在此查看。</p>
         </div>
-        <Button color="primary" onPress={() => { resetLoginUrl(); onOpen(); createLoginUrl(); }} endContent={<PlusIcon />}>
+        <Button color="primary" onPress={() => { onOpen(); startLogin(); }} endContent={<PlusIcon />}>
           添加账号
         </Button>
       </section>
@@ -122,12 +146,24 @@ const AccountPage = () => {
                     <div className="w2r-account-actions">
                       <StatusDropdown value={item.status} onChange={(value) => {
                         updateAccount({ id: item.id, data: { status: value } }).then(() => {
-                          toast.success('账号状态已更新'); refetch();
+                          toast.success('账号状态已更新');
+                          refetch();
+                        }).catch((error) => {
+                          toast.error('账号状态更新失败', {
+                            description: error instanceof Error ? error.message : '请稍后重试',
+                          });
                         });
                       }} />
                       <Button size="sm" color="danger" variant="light" onPress={() => {
                         if (!window.confirm(`确定删除账号“${item.name}”吗？`)) return;
-                        deleteAccount(item.id).then(() => { toast.success('账号已删除'); refetch(); });
+                        deleteAccount(item.id).then(() => {
+                          toast.success('账号已删除');
+                          refetch();
+                        }).catch((error) => {
+                          toast.error('账号删除失败', {
+                            description: error instanceof Error ? error.message : '请稍后重试',
+                          });
+                        });
                       }}>删除</Button>
                     </div>
                   </TableCell>
@@ -149,14 +185,21 @@ const AccountPage = () => {
               <ModalBody>
                 <div className="w2r-qr-content">
                   <p>使用微信扫描二维码，按提示完成微信读书登录。</p>
-                  {loginData ? (
+                  {loginData && count > 0 ? (
                     <div className="w2r-qr-frame">
-                      {loginResult?.message && <div className="w2r-qr-overlay">{loginResult.message}</div>}
                       <QRCodeSVG size={190} value={loginData.scanUrl} />
                     </div>
-                  ) : <div className="w2r-qr-loading"><Spinner /> 正在生成登录二维码…</div>}
+                  ) : isCreatingLoginUrl || (!loginData && !loginUrlError) ? (
+                    <div className="w2r-qr-loading"><Spinner /> 正在生成登录二维码…</div>
+                  ) : (
+                    <div className="w2r-qr-expired">
+                      <strong>{loginUrlError ? '二维码生成失败' : '二维码已失效'}</strong>
+                      <span>{loginUrlError?.message || loginResult?.message || '请重新生成二维码后扫码登录。'}</span>
+                      <Button color="primary" size="sm" onPress={startLogin}>重新生成二维码</Button>
+                    </div>
+                  )}
                   <div className="w2r-qr-status">
-                    {loginResult?.message ? '请根据提示处理登录状态' : count > 0 ? `等待扫码 · ${count} 秒` : '请使用微信扫码登录'}
+                    {count > 0 ? `等待扫码 · ${count} 秒` : '请重新生成二维码继续登录'}
                   </div>
                   <div className="w2r-qr-tip">二维码仅用于本次账号授权，请勿转发给他人。</div>
                 </div>

@@ -344,6 +344,18 @@ fs.appendFileSync(path.join(root, 'apps/web/src/index.css'), String.raw`
 `);
 
 
+/* Expired login QR state */
+fs.appendFileSync(path.join(root, 'apps/web/src/index.css'), String.raw`
+.w2r-qr-expired {
+  display:flex; flex-direction:column; align-items:center; gap:10px;
+  justify-content:center; width:224px; min-height:224px; padding:22px;
+  border:1px dashed #dce3ee; border-radius:16px; background:#f8faff;
+  text-align:center;
+}
+.w2r-qr-expired strong { color:#344158; font-size:14px; }
+.w2r-qr-expired span { color:#8994a5; font-size:11px; line-height:1.6; overflow-wrap:anywhere; }
+`);
+
 /* First-party subscription navigation */
 fs.appendFileSync(path.join(root, 'apps/web/src/index.css'), String.raw`
 .w2r-feed-nav { display:flex; flex-direction:column; gap:5px; height:calc(100% - 75px); overflow-y:auto; padding:3px 2px 12px; }
