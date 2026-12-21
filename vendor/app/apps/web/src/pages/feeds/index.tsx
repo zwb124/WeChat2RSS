@@ -18,7 +18,7 @@ import {
 } from '@nextui-org/react';
 import { PlusIcon } from '@web/components/PlusIcon';
 import { trpc } from '@web/utils/trpc';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import dayjs from 'dayjs';
@@ -71,12 +71,28 @@ const Feeds = () => {
 
   const [currentMpId, setCurrentMpId] = useState(id || '');
 
+  useEffect(() => {
+    setCurrentMpId(id || '');
+  }, [id]);
+
   const handleConfirm = async () => {
-    // TODO show operation in progress
-    const wxsLinks = wxsLink.split('\n').filter((link) => link.trim() !== '');
+    const wxsLinks = [...new Set(
+      wxsLink.split(/\r?\n/).map((link) => link.trim()).filter(Boolean),
+    )];
+    let addedCount = 0;
+    let failedCount = 0;
+
     for (const link of wxsLinks) {
-      const res = await getMpInfo({ wxsLink: link });
-      if (res[0]) {
+      try {
+        if (!/^https:\/\/mp\.weixin\.qq\.com\/s(?:\/|\?|$)/i.test(link)) {
+          throw new Error('不是有效的微信公众号文章链接');
+        }
+
+        const res = await getMpInfo({ wxsLink: link });
+        if (!res[0]) {
+          throw new Error('未能识别公众号信息，请检查文章链接');
+        }
+
         const item = res[0];
         await addFeed({
           id: item.id,
@@ -87,15 +103,19 @@ const Feeds = () => {
           status: 1,
         });
         await refreshMpArticles({ mpId: item.id });
-        toast.success('添加成功', {
-          description: `公众号 ${item.name}`,
-        });
+        addedCount += 1;
         await queryUtils.article.list.reset();
-      } else {
-        toast.error('添加失败', { description: '请检查链接是否正确' });
+      } catch (error) {
+        failedCount += 1;
+        toast.error('添加失败', {
+          description: error instanceof Error ? error.message : '请检查链接后重试',
+        });
       }
     }
-    refetchFeedList();
+
+    await refetchFeedList();
+    if (addedCount > 0) toast.success(`成功添加 ${addedCount} 个公众号`);
+    if (failedCount > 0) toast.warning(`${failedCount} 个链接未能添加，其余链接已继续处理`);
     setWxsLink('');
     onClose();
   };
@@ -123,8 +143,18 @@ const Feeds = () => {
       <body>
     `;
 
-    feedData?.items.forEach((sub) => {
-      opmlContent += `    <outline text="${sub.mpName}" type="rss" xmlUrl="${window.location.origin}/feeds/${sub.id}.atom" htmlUrl="${window.location.origin}/feeds/${sub.id}.atom"/>\n`;
+    const escapeXml = (value: string) =>
+      value.replace(/[&<>"']/g, (char) => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&apos;',
+      })[char] || char);
+
+    feedData.items.forEach((sub) => {
+      const feedUrl = `${window.location.origin}/feeds/${sub.id}.atom`;
+      opmlContent += `    <outline text="${escapeXml(sub.mpName)}" type="rss" xmlUrl="${escapeXml(feedUrl)}" htmlUrl="${escapeXml(feedUrl)}"/>\n`;
     });
 
     opmlContent += `    </body>
@@ -137,6 +167,7 @@ const Feeds = () => {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(link.href);
   };
 
   return (
@@ -413,7 +444,7 @@ const Feeds = () => {
                 <Button
                   color="primary"
                   isDisabled={
-                    !wxsLink.startsWith('https://mp.weixin.qq.com/s/')
+                    !wxsLink.split(/\r?\n/).some((link) => /^https:\/\/mp\.weixin\.qq\.com\/s(?:\/|\?|$)/i.test(link.trim()))
                   }
                   onPress={handleConfirm}
                   isLoading={
