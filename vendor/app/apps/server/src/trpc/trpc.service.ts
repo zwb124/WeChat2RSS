@@ -227,6 +227,11 @@ export class TrpcService {
         });
       return res;
     } catch (err) {
+      const status = Number((err as any)?.response?.status || (err as any)?.status || 0);
+      const code = Number((err as any)?.response?.data?.wereadCode || (err as any)?.wereadCode || 0);
+      // -2041 means WeRead requires a security verification step. Retrying
+      // the same session cannot complete that challenge and may obscure it.
+      if (status === 403 || code === -2041) throw err;
       this.logger.error(`retry(${4 - retryCount}) getMpArticles  error: `, err);
       if (retryCount > 0) {
         return this.getMpArticles(mpId, page, retryCount - 1);
