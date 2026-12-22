@@ -67,7 +67,7 @@ export default function Nav() {
           <span>外观</span>
           <ThemeSwitcher />
         </div>
-        <div className="w2r-sidebar-version">WeChat2RSS <span>自托管 RSS 服务</span></div>
+        <div className="w2r-sidebar-version">WeChat2RSS <span>v{__APP_VERSION__} · 自托管 RSS 服务</span></div>
       </div>
     </aside>
   );
@@ -374,4 +374,112 @@ fs.appendFileSync(path.join(root, 'apps/web/src/index.css'), String.raw`
 .w2r-feed-nav-empty strong { color:#59677d; font-size:11px; }
 .w2r-feed-nav-empty small { color:#a0a9b7; font-size:9px; }
 @media(max-width:900px) { .w2r-feed-nav { height:auto; max-height:180px; } }
+`);
+
+
+/* Complete light/dark palette. The sidebar keeps its brand navy in both modes. */
+fs.appendFileSync(path.join(root, 'apps/web/src/index.css'), String.raw`
+:root { color-scheme: light; }
+html.dark {
+  color-scheme: dark;
+  --w2r-ink: #e5eaf3;
+  --w2r-muted: #9aa8bc;
+  --w2r-line: #273449;
+  --w2r-primary: #79a9ff;
+  --w2r-surface: #151f30;
+  background: #0b1220;
+  color: #e5eaf3;
+}
+html.dark body, html.dark #root { background: #0b1220; color: #e5eaf3; }
+html.dark .w2r-main { background: #0b1220; }
+html.dark .w2r-page-topbar h1,
+html.dark .w2r-page-content .text-medium,
+html.dark .w2r-account-intro h2,
+html.dark .w2r-stat-card strong,
+html.dark .w2r-table-heading h3,
+html.dark .w2r-article-list-head h2,
+html.dark .w2r-feed-main > div:first-child h3 { color: #e5eaf3 !important; }
+html.dark .w2r-eyebrow,
+html.dark .w2r-account-intro p,
+html.dark .w2r-stat-card span,
+html.dark .w2r-stat-card small,
+html.dark .w2r-table-heading p,
+html.dark .w2r-refresh-label,
+html.dark .w2r-article-count { color: #91a0b6 !important; }
+html.dark .w2r-topbar-tag,
+html.dark .w2r-source-sidebar,
+html.dark .w2r-feed-main,
+html.dark .w2r-accounts-page,
+html.dark .w2r-login-page,
+html.dark .w2r-account-table {
+  background: #151f30 !important;
+  border-color: #29364b !important;
+  color: #e5eaf3;
+  box-shadow: 0 8px 30px #00000020;
+}
+html.dark .w2r-topbar-tag { color: #b5c1d2 !important; }
+html.dark .w2r-stat-card {
+  background: linear-gradient(145deg,#1b283b,#151f30) !important;
+  border-color: #2a384d !important;
+}
+html.dark .w2r-account-intro,
+html.dark .w2r-table-heading,
+html.dark .w2r-account-table thead th,
+html.dark .w2r-account-table tbody td,
+html.dark .w2r-feed-main > .p-4,
+html.dark .w2r-feed-main thead th,
+html.dark .w2r-feed-main tbody td,
+html.dark .w2r-article-list-head,
+html.dark .w2r-article-row { border-color: #2a384d !important; }
+html.dark .w2r-account-table thead th,
+html.dark .w2r-feed-main thead th { background: #1d2a3d !important; color: #aebbd0 !important; }
+html.dark .w2r-account-table tbody tr,
+html.dark .w2r-feed-main tbody tr { background: transparent !important; }
+html.dark .w2r-account-table tbody td,
+html.dark .w2r-account-name,
+html.dark .w2r-account-id,
+html.dark .w2r-feed-main tbody td,
+html.dark .w2r-feed-main tbody td a { color: #d0d9e7 !important; }
+html.dark .w2r-feed-main tbody tr:hover,
+html.dark .w2r-article-row:hover { background: #1c2a40 !important; }
+html.dark .w2r-feed-nav-item { color: #b2bfd2; }
+html.dark .w2r-feed-nav-item:hover { background: #1d2b40; color: #f1f5fb; }
+html.dark .w2r-feed-nav-item.is-active { background: #1d3558; border-color: #2b4c78; color: #a9c8ff; }
+html.dark .w2r-feed-nav-copy small,
+html.dark .w2r-article-meta,
+html.dark .w2r-article-count { color: #91a0b6 !important; }
+html.dark .w2r-article-title { color: #d9e2ef; }
+html.dark .w2r-article-marker,
+html.dark .w2r-article-empty-icon,
+html.dark .w2r-empty-state span { background: #20334e; color: #9fc1ff; }
+html.dark .w2r-article-open { border-color: #34445d; color: #aab9cf; }
+html.dark .w2r-article-open:hover { background: #20334e; border-color: #49658e; }
+html.dark .w2r-load-more { background: #202d41 !important; border-color: #35445a !important; color: #d6e0ee !important; }
+html.dark .w2r-empty-state,
+html.dark .w2r-article-state,
+html.dark .w2r-article-empty { color: #9aa9bd; }
+html.dark .w2r-empty-state strong,
+html.dark .w2r-article-state strong,
+html.dark .w2r-article-empty strong { color: #dbe4f0; }
+html.dark .w2r-qr-frame { background: #fff !important; border-color: #46546a; }
+html.dark .w2r-qr-expired { background: #1c293c; border-color: #3a4b65; }
+html.dark .w2r-qr-expired strong { color: #e5eaf3; }
+html.dark .w2r-qr-expired span { color: #aab8cb; }
+html.dark .w2r-login-brand strong,
+html.dark .w2r-login-heading h2 { color: #e5eaf3; }
+html.dark .w2r-login-brand small,
+html.dark .w2r-login-heading p,
+html.dark .w2r-login-footer { color: #9aa9bd; }
+html.dark .w2r-login-brand { border-color: #2a384d; }
+html.dark .w2r-page-content [data-slot="base"] { border-color: #34445a; }
+html.dark .w2r-page-content input,
+html.dark .w2r-page-content textarea { color: #e5eaf3; }
+html.dark .w2r-page-content input::placeholder,
+html.dark .w2r-page-content textarea::placeholder { color: #8292a9; }
+.w2r-theme-switcher { display:flex; align-items:center; gap:3px; padding:3px; border:1px solid #ffffff20; border-radius:10px; background:#ffffff0c; }
+.w2r-theme-switcher button { display:flex; align-items:center; justify-content:center; gap:4px; min-height:29px; padding:0 7px; border:0; border-radius:7px; background:transparent; color:#aebbd0; cursor:pointer; font-size:10px; transition:background .15s ease,color .15s ease; }
+.w2r-theme-switcher button:hover { background:#ffffff14; color:#fff; }
+.w2r-theme-switcher button.is-active { background:#ffffff20; color:#fff; box-shadow:inset 0 0 0 1px #ffffff18; }
+.w2r-theme-switcher button span:first-child { font-size:12px; line-height:1; }
+@media(max-width:900px) { .w2r-theme-switcher button { padding:0 5px; } }
 `);
