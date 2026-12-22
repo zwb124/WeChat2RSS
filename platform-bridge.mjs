@@ -131,11 +131,30 @@ async function request(url, options, jar, timeoutMs) {
     clearTimeout(timer);
   }
 }
-async function jsonResponse(response) {
+function cookieNames(jar) {
+  return Array.from(jar.keys()).sort();
+}
+function loginDiagnostic(stage, details = {}) {
+  // Never log QR UIDs, cookie values, user IDs, profile names or scan URLs.
+  console.info('[WeChat2RSS] login diagnostic ' + JSON.stringify({ stage, ...details }));
+}
+async function jsonResponse(response, diagnostic) {
   const text = await response.text();
   let data;
   try { data = JSON.parse(text); }
-  catch { const error = new Error('微信读书返回非 JSON（HTTP ' + response.status + '）'); error.status = response.status; throw error; }
+  catch {
+    if (diagnostic) loginDiagnostic(diagnostic.stage, {
+      httpStatus: response.status,
+      contentType: response.headers.get('content-type') || '',
+      bodyLength: text.length,
+      cookieNames: diagnostic.jar ? cookieNames(diagnostic.jar) : [],
+      parse: 'non-json',
+    });
+    const error = new Error('微信读书返回非 JSON（HTTP ' + response.status + '）');
+    error.status = response.status;
+    if (diagnostic) error.loginStage = diagnostic.stage;
+    throw error;
+  }
   // Some WeRead gateway errors wrap the actual CGI code/message one level
   // below the HTTP error envelope: { message, data: { errcode, errmsg } }.
   const detail = data && data.data && typeof data.data === 'object' ? data.data : {};
@@ -148,10 +167,21 @@ async function jsonResponse(response) {
     detail.errMsg || detail.errmsg ||
     (data && data.message) ||
     ('微信读书请求失败（HTTP ' + response.status + '，错误码 ' + code + '）');
+  if (diagnostic) loginDiagnostic(diagnostic.stage, {
+    httpStatus: response.status,
+    topLevelKeys: Object.keys(data || {}).sort(),
+    dataKeys: Object.keys(detail || {}).sort(),
+    succeed: Boolean(data && (data.succeed || detail.succeed)),
+    logicCode: data && (data.logicCode ?? detail.logicCode) != null
+      ? String(data.logicCode ?? detail.logicCode).slice(0, 40) : null,
+    errorCode: code,
+    cookieNames: diagnostic.jar ? cookieNames(diagnostic.jar) : [],
+  });
   if (!response.ok || code !== 0) {
     const error = new Error(message);
     error.status = response.status;
     error.wereadCode = code;
+    if (diagnostic) error.loginStage = diagnostic.stage;
     throw error;
   }
   return data;
@@ -160,7 +190,7 @@ async function renewJar(jar) {
   const response = await request(BASE + '/web/login/renewal', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json;charset=UTF-8' },
-    body: JSON.stringify({ rq: '%2Fweb%2Fbook%2Fread', ql: true }),
+    body: JSON.stringify({ rq: '%2Fweb%2Fbook%2Fread', ql: false }),
   }, jar);
   const body = await response.text();
   if (!response.ok) { const error = new Error('Cookie 续期失败（HTTP ' + response.status + '）'); error.status = response.status; throw error; }
@@ -507,35 +537,96 @@ async function pollLogin(uuid) {
     loginSessions.delete(uuid);
     return { message: '二维码已过期，请重新获取' };
   }
-  const url = BASE + '/api/auth/getLoginInfo?uid=' + encodeURIComponent(session.uid) + '&otp=';
-  const response = await request(url, {}, session.jar, 75000);
-  const data = await jsonResponse(response);
-  const inner = data.data || {};
-  if (data.succeed || inner.succeed) {
-    const vid = String(data.webLoginVid || data.vid || data.userVid || inner.webLoginVid || inner.vid || inner.userVid || '');
-    if (!vid) throw new Error('扫码成功，但微信读书未返回用户 ID');
-    if (!session.jar.has('wr_vid')) session.jar.set('wr_vid', vid);
-    if (!session.jar.has('wr_skey') || !session.jar.has('wr_rt')) {
-      throw new Error('扫码成功但登录凭证不完整，无法续期，请重新扫码');
+
+  let stage = 'getLoginInfo_request';
+  try {
+    const url = BASE + '/api/auth/getLoginInfo?uid=' + encodeURIComponent(session.uid) + '&otp=';
+    const response = await request(url, {}, session.jar, 75000);
+    stage = 'getLoginInfo_response';
+    const data = await jsonResponse(response, { stage, jar: session.jar });
+    const inner = data.data && typeof data.data === 'object' ? data.data : {};
+    if (!(data.succeed || inner.succeed)) {
+      const code = data.logicCode ?? inner.logicCode;
+      if (code === 'NEED_OTP') return { message: '微信读书要求验证码验证，当前流程暂不支持，请稍后重试' };
+      if (code && code !== 'LOGIN_TIMEOUT' && code !== 0 && code !== 1) {
+        return { message: '扫码登录状态异常：' + String(code) };
+      }
+      return {};
     }
+
+    stage = 'credential_extract';
+    const rawVid = data.webLoginVid ?? data.vid ?? data.userVid ??
+      inner.webLoginVid ?? inner.vid ?? inner.userVid ?? '';
+    const vid = String(rawVid);
+    loginDiagnostic(stage, {
+      vidPresent: Boolean(vid),
+      vidType: typeof rawVid,
+      vidIsNumeric: typeof rawVid === 'number' || /^\d+$/.test(vid),
+      cookieNames: cookieNames(session.jar),
+    });
+    if (!vid) throw new Error('扫码成功，但微信读书未返回用户 ID');
+    session.jar.set('wr_vid', vid);
+
+    // The Web profile request is part of the login handshake: WeRead may add
+    // account/profile cookies only after this request. Do it before checking
+    // the final cookie set or attempting renewal.
+    stage = 'user_profile';
+    const userResponse = await request(
+      BASE + '/web/user?userVid=' + encodeURIComponent(vid),
+      {},
+      session.jar,
+    );
+    let username = vid;
+    let user = {};
+    if (userResponse.ok) {
+      user = await userResponse.json().catch(() => ({}));
+      username = user.name || user.nickName || user.userName || user.username || vid;
+    } else {
+      const error = new Error('微信读书用户会话初始化失败（HTTP ' + userResponse.status + '）');
+      error.status = userResponse.status;
+      throw error;
+    }
+    loginDiagnostic(stage, {
+      httpStatus: userResponse.status,
+      responseKeys: Object.keys(user || {}).sort(),
+      cookieNames: cookieNames(session.jar),
+    });
+
+    stage = 'cookie_check';
+    const requiredCookies = ['wr_fp', 'wr_vid', 'wr_skey', 'wr_rt'];
+    const missingCookies = requiredCookies.filter((name) => !session.jar.has(name) || !session.jar.get(name));
+    loginDiagnostic(stage, {
+      requiredCookies,
+      missingCookies,
+      cookieNames: cookieNames(session.jar),
+    });
+    if (missingCookies.length) {
+      const error = new Error('扫码已确认，但网页登录凭证不完整，缺少：' + missingCookies.join(', ') + '。请重新扫码；若持续出现，请提供脱敏诊断日志。');
+      error.status = 401;
+      throw error;
+    }
+
+    stage = 'renewal';
     await renewJar(session.jar);
+    loginDiagnostic(stage, { result: 'ok', cookieNames: cookieNames(session.jar) });
+
+    stage = 'verify_shelf';
     await verifyJar(session.jar);
+    loginDiagnostic(stage, { result: 'ok', cookieNames: cookieNames(session.jar) });
+
     const cookie = cookieString(session.jar);
     loginSessions.delete(uuid);
-    let username = vid;
-    const userResponse = await request(BASE + '/web/user?userVid=' + encodeURIComponent(vid), {}, session.jar).catch(() => null);
-    if (userResponse && userResponse.ok) {
-      const user = await userResponse.json().catch(() => ({}));
-      username = user.name || user.nickName || user.userName || user.username || vid;
-    }
     return { vid, token: cookie, username };
+  } catch (error) {
+    if (!error.loginStage) error.loginStage = stage;
+    loginDiagnostic(stage, {
+      result: 'failed',
+      httpStatus: Number(error.status || 0) || null,
+      errorCode: Number(error.wereadCode || 0) || null,
+      cookieNames: cookieNames(session.jar),
+    });
+    throw error;
   }
-  const code = data.logicCode ?? inner.logicCode;
-  if (code === 'NEED_OTP') return { message: '微信读书要求验证码验证，当前流程暂不支持，请稍后重试' };
-  if (code && code !== 'LOGIN_TIMEOUT' && code !== 0 && code !== 1) {
-    return { message: '扫码登录状态异常：' + String(code) };
-  }
-  return {};
 }
 async function parseBody(req) {
   const chunks = [];
@@ -583,7 +674,7 @@ const server = http.createServer(async (req, res) => {
       try { return send(res, 200, await pollLogin(decodeURIComponent(loginMatch[1]))); }
       catch (error) {
         const status = authError(error);
-        console.error('[WeChat2RSS] login poll failed (' + status + '): ' + error.message);
+        console.error('[WeChat2RSS] login poll failed (' + status + ', stage=' + String(error.loginStage || 'unknown') + '): ' + error.message);
         return send(res, status, { message: error.message });
       }
     }
