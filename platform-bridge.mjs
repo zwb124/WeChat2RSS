@@ -144,6 +144,26 @@ async function verifyJar(jar) {
 
   return true;
 }
+async function authenticatedJson(url, jar, options, accountId) {
+  let response = await request(url, options || {}, jar);
+  try {
+    return await jsonResponse(response);
+  } catch (error) {
+    const code = Number(error && error.wereadCode || 0);
+    const status = Number(error && error.status || 0);
+    const expired = status === 401 || [401, -2012, -2010, -2041].includes(code);
+    if (!expired) throw error;
+
+    // A cached renewal timestamp must not prevent recovery after the API
+    // explicitly rejects the current session. Renew and verify once, then retry.
+    await renewJar(jar);
+    await verifyJar(jar);
+    renewTimes.set(accountId, Date.now());
+
+    response = await request(url, options || {}, jar);
+    return jsonResponse(response);
+  }
+}
 async function refreshAccountCookie(cookie, accountId) {
   const now = Date.now();
   if (now - (renewTimes.get(accountId) || 0) < 35 * 60 * 1000) return cookie;
@@ -248,8 +268,12 @@ async function getMpInfo(articleUrl, cookie, accountId) {
   const mpId = 'MP_WXS_' + numericId;
   const refreshed = await refreshAccountCookie(cookie, accountId);
   const jar = jarFromString(refreshed);
-  const infoResponse = await request(BASE + '/web/book/info?bookId=' + encodeURIComponent(mpId), {}, jar);
-  const info = await jsonResponse(infoResponse).catch((error) => {
+  const info = await authenticatedJson(
+    BASE + '/web/book/info?bookId=' + encodeURIComponent(mpId),
+    jar,
+    {},
+    accountId,
+  ).catch((error) => {
     if (Number(error.status) === 401 || Number(error.status) === 429) throw error;
     return {};
   });
@@ -266,8 +290,12 @@ async function getArticles(mpId, page, cookie, accountId) {
   const refreshed = await refreshAccountCookie(cookie, accountId);
   const jar = jarFromString(refreshed);
   const offset = Math.max(0, (page - 1) * 20);
-  const response = await request(BASE + '/web/mp/articles?bookId=' + encodeURIComponent(mpId) + '&offset=' + offset, {}, jar);
-  const data = await jsonResponse(response);
+  const data = await authenticatedJson(
+    BASE + '/web/mp/articles?bookId=' + encodeURIComponent(mpId) + '&offset=' + offset,
+    jar,
+    {},
+    accountId,
+  );
   const articles = [];
   for (const group of (data.reviews || [])) {
     for (const sub of (group.subReviews || [])) {
