@@ -258,10 +258,10 @@ function extractBizFromHtml(html) {
   // WeChat article pages have used several equivalent encodings over time:
   // URL query strings, JSON payloads, inline JS variables and escaped strings.
   const patterns = [
-    /(?:[?&]|&amp;|\\u0026)__biz(?:=|%3d|\\u003d|\\x3d)([A-Za-z0-9+/_=%-]+)/i,
-    /["']__biz["']\\s*:\\s*["']([^"']+)["']/i,
-    /(?:window\\s*\\.\\s*)?\\bbiz\\s*[:=]\\s*["']([^"']+)["']/i,
-    /["']biz["']\\s*,\\s*["']([^"']+)["']/i,
+    /(?:[?&]|&amp;|\u0026)__biz(?:=|%3d|\u003d|\x3d)([A-Za-z0-9+/_=%-]+)/i,
+    /["']__biz["']\s*:\s*["']([^"']+)["']/i,
+    /(?:window\s*\.\s*)?\bbiz\s*[:=]\s*["']([^"']+)["']/i,
+    /["']biz["']\s*,\s*["']([^"']+)["']/i,
   ];
   for (const pattern of patterns) {
     const match = source.match(pattern);
@@ -291,31 +291,31 @@ function extractBizFromHtml(html) {
 }
 function describeArticlePage(html, response, finalUrl) {
   const source = String(html || '');
-  const title = (source.match(/<title[^>]*>([\\s\\S]*?)<\\/title>/i) || [])[1] || '';
-  const cleanTitle = title.replace(/<[^>]*>/g, ' ').replace(/\\s+/g, ' ').trim().slice(0, 100);
+  const title = (source.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || '';
+  const cleanTitle = title.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100);
   const challenge = /环境异常|访问过于频繁|操作频繁|验证|验证码|禁止访问|系统繁忙|请在微信客户端打开|请使用微信打开|访问被拒绝/i.test(source);
   return {
     httpStatus: response && response.status || 0,
     finalPath: (() => { try { const u = new URL(finalUrl); return u.pathname.slice(0, 120); } catch { return ''; } })(),
     htmlLength: source.length,
     title: cleanTitle,
-    hasBiz: /__biz|\\bbiz\\s*[:=]/i.test(source),
-    hasMpWxsId: /MP_WXS_\\d+/i.test(source),
+    hasBiz: /__biz|\bbiz\s*[:=]/i.test(source),
+    hasMpWxsId: /MP_WXS_\d+/i.test(source),
     hasArticleBody: /id=["']js_content["']|class=["'][^"']*rich_media_content/i.test(source),
     looksLikeChallenge: challenge,
   };
 }
 function decodeBiz(value) {
   const normalized = normalizeBiz(value);
-  if (/^\\d+$/.test(normalized)) return normalized;
+  if (/^\d+$/.test(normalized)) return normalized;
   const candidates = [normalized, normalized.replace(/-/g, '+').replace(/_/g, '/')];
   for (let candidate of candidates) {
     try {
       candidate = candidate.replace(/[^A-Za-z0-9+/=]/g, '');
       if (!candidate) continue;
       candidate += '='.repeat((4 - candidate.length % 4) % 4);
-      const decoded = Buffer.from(candidate, 'base64').toString('utf8').replace(/\\0/g, '').trim();
-      if (/^\\d+$/.test(decoded)) return decoded;
+      const decoded = Buffer.from(candidate, 'base64').toString('utf8').replace(/\0/g, '').trim();
+      if (/^\d+$/.test(decoded)) return decoded;
     } catch {}
   }
   return '';
