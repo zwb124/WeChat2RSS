@@ -104,7 +104,16 @@ const Feeds = () => {
             description: error instanceof Error ? error.message : '可稍后手动更新文章',
           });
         }
-        await queryUtils.article.list.reset();
+
+        // A cache refresh failure must not turn a successfully added feed into
+        // a reported import failure. The feed is already persisted at this point.
+        try {
+          await queryUtils.article.list.reset();
+        } catch (error) {
+          toast.warning(`公众号 ${item.name} 已添加，但文章列表刷新失败`, {
+            description: error instanceof Error ? error.message : '重新进入页面即可刷新',
+          });
+        }
       } catch (error) {
         failedCount += 1;
         toast.error('添加失败', {
@@ -113,7 +122,13 @@ const Feeds = () => {
       }
     }
 
-    await refetchFeedList();
+    try {
+      await refetchFeedList();
+    } catch (error) {
+      toast.error('订阅列表刷新失败', {
+        description: error instanceof Error ? error.message : '请重新进入订阅页面查看最新结果',
+      });
+    }
     if (addedCount > 0) toast.success(`成功添加 ${addedCount} 个公众号`);
     if (failedCount > 0) toast.warning(`${failedCount} 个链接未能添加，其余链接已继续处理`);
     setWxsLink('');
