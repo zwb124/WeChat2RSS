@@ -242,12 +242,40 @@ function meta(html, wanted) {
   }
   return '';
 }
+function normalizeBiz(value) {
+  let candidate = String(value || '').trim();
+  candidate = candidate
+    .replace(/&amp;/gi, '&')
+    .replace(/&#x3d;/gi, '=')
+    .replace(/&#61;/g, '=')
+    .replace(/\\u003d/gi, '=')
+    .replace(/\\x3d/gi, '=');
+  try { candidate = decodeURIComponent(candidate); } catch {}
+  return candidate.replace(/^["']|["']$/g, '').split(/[&#"'\\s<>]/, 1)[0];
+}
+function extractBizFromHtml(html) {
+  const patterns = [
+    /(?:[?&]|&amp;|\\u0026)__biz(?:=|%3d|\\u003d|\\x3d)([A-Za-z0-9+/_=%-]+)/i,
+    /["']__biz["']\\s*:\\s*["']([^"']+)["']/i,
+    /\\b(?:var|let|const)\\s+biz\\s*=\\s*["']([^"']+)["']/i,
+  ];
+  for (const pattern of patterns) {
+    const match = String(html || '').match(pattern);
+    if (match && match[1]) return normalizeBiz(match[1]);
+  }
+  return '';
+}
 function decodeBiz(value) {
-  const candidates = [value, String(value || '').replace(/-/g, '+').replace(/_/g, '/')];
-  for (const candidate of candidates) {
+  const normalized = normalizeBiz(value);
+  if (/^\\d+$/.test(normalized)) return normalized;
+  const candidates = [normalized, normalized.replace(/-/g, '+').replace(/_/g, '/')];
+  for (let candidate of candidates) {
     try {
-      const decoded = Buffer.from(candidate, 'base64').toString('utf8').replace(/\0/g, '').trim();
-      if (/^\d+$/.test(decoded)) return decoded;
+      candidate = candidate.replace(/[^A-Za-z0-9+/=]/g, '');
+      if (!candidate) continue;
+      candidate += '='.repeat((4 - candidate.length % 4) % 4);
+      const decoded = Buffer.from(candidate, 'base64').toString('utf8').replace(/\\0/g, '').trim();
+      if (/^\\d+$/.test(decoded)) return decoded;
     } catch {}
   }
   return '';
@@ -309,12 +337,24 @@ async function getMpInfo(articleUrl, cookie, accountId) {
     throw new Error('公众号文章跳转次数过多');
   }
   if (!page.ok) throw new Error('无法读取公众号文章链接（HTTP ' + page.status + '）');
-  let biz = '';
-  try { biz = new URL(page.url || articleUrl).searchParams.get('__biz') || ''; } catch {}
-  if (!biz) biz = (html.match(/__biz=([A-Za-z0-9+/_=-]+)/) || [])[1] || '';
-  const directId = (html.match(/MP_WXS_\d+/) || [])[0] || '';
+  // Prefer the original share URL: WeChat may redirect a short /s/ link
+  // to a canonical page whose query string no longer contains __biz.
+  let biz = parsedUrl.searchParams.get('__biz') || '';
+  if (!biz) {
+    try { biz = new URL(page.url || articleUrl).searchParams.get('__biz') || ''; } catch {}
+  }
+  if (!biz) biz = extractBizFromHtml(html);
+  const directId = (html.match(/MP_WXS_\\d+/) || (articleUrl.match(/MP_WXS_\\d+/) || []))[0] || '';
   const numericId = directId ? directId.slice('MP_WXS_'.length) : decodeBiz(biz);
-  if (!numericId) throw new Error('无法从文章链接解析公众号标识，请确认这是 mp.weixin.qq.com 的公众号文章链接');
+  if (!numericId) {
+    const error = new Error(
+      biz
+        ? '已读取公众号文章，但无法将 __biz 标识转换为微信读书公众号 ID；请尝试复制微信中的原始文章链接（不要使用第三方短链接）'
+        : '已读取文章页面，但页面和原始链接均未包含公众号 __biz 标识；请确认链接来自 mp.weixin.qq.com 的公众号文章，并复制完整分享链接',
+    );
+    error.loginStage = 'wxs2mp_identifier';
+    throw error;
+  }
   const mpId = 'MP_WXS_' + numericId;
   const epoch = accountEpoch(accountId);
   const refreshed = await refreshAccountCookie(cookie, accountId, epoch);
