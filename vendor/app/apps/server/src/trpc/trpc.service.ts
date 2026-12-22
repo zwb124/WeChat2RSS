@@ -243,20 +243,36 @@ export class TrpcService {
     page: 1,
   };
 
+  private historyTaskToken = 0;
+
   async getHistoryMpArticles(mpId: string) {
-    if (this.inProgressHistoryMp.id === mpId) {
-      this.logger.log(`getHistoryMpArticles(${mpId}) is running`);
+    // An empty ID is the UI's stop command. Invalidate the current task so
+    // its finally block cannot clear the state of a newer task.
+    if (!mpId) {
+      if (this.inProgressHistoryMp.id) {
+        this.historyTaskToken++;
+        this.inProgressHistoryMp = {
+          id: '',
+          page: 1,
+        };
+        this.logger.log('History article sync stop requested');
+      }
       return;
     }
 
+    // Only one history crawl may own the shared progress state at a time.
+    if (this.inProgressHistoryMp.id) {
+      this.logger.log(
+        `getHistoryMpArticles(${mpId}) skipped; ${this.inProgressHistoryMp.id} is already running`,
+      );
+      return;
+    }
+
+    const taskToken = ++this.historyTaskToken;
     this.inProgressHistoryMp = {
       id: mpId,
       page: 1,
     };
-
-    if (!this.inProgressHistoryMp.id) {
-      return;
-    }
 
     try {
       const feed = await this.prismaService.feed.findFirstOrThrow({
@@ -276,38 +292,50 @@ export class TrpcService {
           mpId,
         },
       });
-      this.inProgressHistoryMp.page = Math.ceil(total / defaultCount);
+
+      // The newest page has already been synced. Start after all complete
+      // pages, including when total is an exact multiple of defaultCount.
+      let page = Math.floor(total / defaultCount) + 1;
 
       // 最多尝试一千次
       let i = 1e3;
-      while (i-- > 0) {
-        if (this.inProgressHistoryMp.id !== mpId) {
+      while (i-- > 0 && taskToken === this.historyTaskToken) {
+        this.inProgressHistoryMp.page = page;
+
+        const { hasHistory } = await this.refreshMpArticlesAndUpdateFeed(
+          mpId,
+          page,
+        );
+
+        if (taskToken !== this.historyTaskToken) {
           this.logger.log(
-            `getHistoryMpArticles(${mpId}) is not running, break`,
+            `getHistoryMpArticles(${mpId}) stopped after current page`,
           );
           break;
         }
-        const { hasHistory } = await this.refreshMpArticlesAndUpdateFeed(
-          mpId,
-          this.inProgressHistoryMp.page,
-        );
+
         if (hasHistory < 1) {
           this.logger.log(
             `getHistoryMpArticles(${mpId}) has no history, break`,
           );
           break;
         }
-        this.inProgressHistoryMp.page++;
 
+        page++;
         await new Promise((resolve) =>
           setTimeout(resolve, this.updateDelayTime * 1e3),
         );
       }
+    } catch (error) {
+      this.logger.error(`getHistoryMpArticles(${mpId}) failed`, error);
     } finally {
-      this.inProgressHistoryMp = {
-        id: '',
-        page: 1,
-      };
+      // A stopped task must not overwrite progress belonging to a newer task.
+      if (taskToken === this.historyTaskToken) {
+        this.inProgressHistoryMp = {
+          id: '',
+          page: 1,
+        };
+      }
     }
   }
 
