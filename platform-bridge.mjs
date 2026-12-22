@@ -10,6 +10,9 @@ const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (
 const loginSessions = new Map();
 const renewTimes = new Map();
 const accountLocks = new Map();
+// Keep the newest in-process cookie so concurrent requests rejected with the
+// same stale cookie can reuse a completed renewal instead of renewing twice.
+const accountCookies = new Map();
 
 function headers(cookie) {
   return {
@@ -155,32 +158,72 @@ async function authenticatedJson(url, jar, options, accountId) {
     if (!expired) throw error;
 
     // A cached renewal timestamp must not prevent recovery after the API
-    // explicitly rejects the current session. Renew and verify once, then retry.
-    await renewJar(jar);
-    await verifyJar(jar);
-    renewTimes.set(accountId, Date.now());
+    // explicitly rejects the current session. Serialize forced renewals per
+    // account and reuse the resulting cookie for concurrent stale requests.
+    await forceRefreshAccountCookie(jar, accountId);
 
     response = await request(url, options || {}, jar);
     return jsonResponse(response);
   }
 }
+function replaceJar(target, cookie) {
+  target.clear();
+  for (const [key, value] of jarFromString(cookie)) target.set(key, value);
+}
+async function runAccountRenewal(jar, accountId) {
+  if (!jar.has('wr_vid') || !jar.has('wr_rt')) {
+    const error = new Error('账号 Cookie 缺少 wr_vid 或 wr_rt，无法自动续期，请重新扫码登录'); error.status = 401; throw error;
+  }
+  await renewJar(jar);
+  await verifyJar(jar);
+  const cookie = cookieString(jar);
+  renewTimes.set(accountId, Date.now());
+  accountCookies.set(accountId, cookie);
+  return cookie;
+}
+async function forceRefreshAccountCookie(jar, accountId) {
+  const incomingCookie = cookieString(jar);
+  const latestCookie = accountCookies.get(accountId);
+
+  // A previous request may already have renewed this exact stale cookie.
+  if (latestCookie && latestCookie !== incomingCookie) {
+    replaceJar(jar, latestCookie);
+    return latestCookie;
+  }
+
+  // Share an in-flight renewal with every request for this account.
+  if (accountLocks.has(accountId)) {
+    const cookie = await accountLocks.get(accountId);
+    replaceJar(jar, cookie);
+    return cookie;
+  }
+
+  const renewalJar = jarFromString(incomingCookie);
+  const task = runAccountRenewal(renewalJar, accountId);
+  accountLocks.set(accountId, task);
+  try {
+    const cookie = await task;
+    replaceJar(jar, cookie);
+    return cookie;
+  } finally {
+    if (accountLocks.get(accountId) === task) accountLocks.delete(accountId);
+  }
+}
 async function refreshAccountCookie(cookie, accountId) {
+  const latestCookie = accountCookies.get(accountId);
+  if (latestCookie) cookie = latestCookie;
   const now = Date.now();
   if (now - (renewTimes.get(accountId) || 0) < 35 * 60 * 1000) return cookie;
-  if (accountLocks.has(accountId)) return accountLocks.get(accountId);
-  const task = (async () => {
-    const jar = jarFromString(cookie);
-    if (!jar.has('wr_vid') || !jar.has('wr_rt')) {
-      const error = new Error('账号 Cookie 缺少 wr_vid 或 wr_rt，无法自动续期，请重新扫码登录'); error.status = 401; throw error;
-    }
-    await renewJar(jar);
-    await verifyJar(jar);
-    renewTimes.set(accountId, Date.now());
-    return cookieString(jar);
-  })();
+  if (accountLocks.has(accountId)) {
+    const refreshed = await accountLocks.get(accountId);
+    accountCookies.set(accountId, refreshed);
+    return refreshed;
+  }
+  const jar = jarFromString(cookie);
+  const task = runAccountRenewal(jar, accountId);
   accountLocks.set(accountId, task);
   try { return await task; }
-  finally { accountLocks.delete(accountId); }
+  finally { if (accountLocks.get(accountId) === task) accountLocks.delete(accountId); }
 }
 function meta(html, wanted) {
   const tags = html.match(/<meta\b[^>]*>/gi) || [];
@@ -274,7 +317,11 @@ async function getMpInfo(articleUrl, cookie, accountId) {
     {},
     accountId,
   ).catch((error) => {
-    if (Number(error.status) === 401 || Number(error.status) === 429) throw error;
+    const status = Number(error && error.status || 0);
+    const code = Number(error && error.wereadCode || 0);
+    if (status === 401 || status === 429 || [401, 429, -2012, -2010, -2041].includes(code)) {
+      throw error;
+    }
     return {};
   });
   const book = info.bookInfo || info.book || info;
