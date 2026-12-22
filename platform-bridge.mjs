@@ -262,7 +262,6 @@ function extractBizFromHtml(html) {
     /["']__biz["']\\s*:\\s*["']([^"']+)["']/i,
     /(?:window\\s*\\.\\s*)?\\bbiz\\s*[:=]\\s*["']([^"']+)["']/i,
     /["']biz["']\\s*,\\s*["']([^"']+)["']/i,
-    /(?:fakeid|ori_username)\\s*[:=]\\s*["']([^"']+)["']/i,
   ];
   for (const pattern of patterns) {
     const match = source.match(pattern);
