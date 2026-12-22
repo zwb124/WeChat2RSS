@@ -10,8 +10,8 @@ const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (
 const loginSessions = new Map();
 const renewTimes = new Map();
 const accountLocks = new Map();
-// Keep the newest in-process cookie so concurrent requests rejected with the
-// same stale cookie can reuse a completed renewal instead of renewing twice.
+// Cache renewal results against the exact cookie they replaced. This prevents
+// a re-login for the same account ID from being shadowed by an older session.
 const accountCookies = new Map();
 
 function headers(cookie) {
@@ -170,7 +170,7 @@ function replaceJar(target, cookie) {
   target.clear();
   for (const [key, value] of jarFromString(cookie)) target.set(key, value);
 }
-async function runAccountRenewal(jar, accountId) {
+async function runAccountRenewal(jar, accountId, sourceCookie) {
   if (!jar.has('wr_vid') || !jar.has('wr_rt')) {
     const error = new Error('账号 Cookie 缺少 wr_vid 或 wr_rt，无法自动续期，请重新扫码登录'); error.status = 401; throw error;
   }
@@ -178,52 +178,74 @@ async function runAccountRenewal(jar, accountId) {
   await verifyJar(jar);
   const cookie = cookieString(jar);
   renewTimes.set(accountId, Date.now());
-  accountCookies.set(accountId, cookie);
+  accountCookies.set(accountId, { sourceCookie, cookie });
   return cookie;
 }
 async function forceRefreshAccountCookie(jar, accountId) {
   const incomingCookie = cookieString(jar);
-  const latestCookie = accountCookies.get(accountId);
+  const cached = accountCookies.get(accountId);
 
-  // A previous request may already have renewed this exact stale cookie.
-  if (latestCookie && latestCookie !== incomingCookie) {
-    replaceJar(jar, latestCookie);
-    return latestCookie;
+  // Reuse a completed renewal only when it replaced this exact cookie.
+  if (cached && cached.sourceCookie === incomingCookie && cached.cookie !== incomingCookie) {
+    replaceJar(jar, cached.cookie);
+    return cached.cookie;
   }
 
-  // Share an in-flight renewal with every request for this account.
-  if (accountLocks.has(accountId)) {
-    const cookie = await accountLocks.get(accountId);
-    replaceJar(jar, cookie);
-    return cookie;
+  // A concurrent request may already be renewing this same cookie. If the
+  // account was re-authenticated meanwhile, wait for the old renewal to end
+  // but do not apply its result to the new login credentials.
+  const existingLock = accountLocks.get(accountId);
+  if (existingLock) {
+    const renewed = await existingLock.promise;
+    if (existingLock.sourceCookie === incomingCookie) {
+      replaceJar(jar, renewed);
+      return renewed;
+    }
   }
 
   const renewalJar = jarFromString(incomingCookie);
-  const task = runAccountRenewal(renewalJar, accountId);
-  accountLocks.set(accountId, task);
+  const lock = {
+    sourceCookie: incomingCookie,
+    promise: runAccountRenewal(renewalJar, accountId, incomingCookie),
+  };
+  accountLocks.set(accountId, lock);
   try {
-    const cookie = await task;
+    const cookie = await lock.promise;
     replaceJar(jar, cookie);
     return cookie;
   } finally {
-    if (accountLocks.get(accountId) === task) accountLocks.delete(accountId);
+    if (accountLocks.get(accountId) === lock) accountLocks.delete(accountId);
   }
 }
 async function refreshAccountCookie(cookie, accountId) {
-  const latestCookie = accountCookies.get(accountId);
-  if (latestCookie) cookie = latestCookie;
-  const now = Date.now();
-  if (now - (renewTimes.get(accountId) || 0) < 35 * 60 * 1000) return cookie;
-  if (accountLocks.has(accountId)) {
-    const refreshed = await accountLocks.get(accountId);
-    accountCookies.set(accountId, refreshed);
-    return refreshed;
+  const cached = accountCookies.get(accountId);
+  if (cached && cached.sourceCookie === cookie && cached.cookie !== cookie) {
+    cookie = cached.cookie;
   }
+
+  const now = Date.now();
+  if (
+    cached &&
+    cached.cookie === cookie &&
+    now - (renewTimes.get(accountId) || 0) < 35 * 60 * 1000
+  ) {
+    return cookie;
+  }
+
+  const existingLock = accountLocks.get(accountId);
+  if (existingLock) {
+    const refreshed = await existingLock.promise;
+    if (existingLock.sourceCookie === cookie) return refreshed;
+  }
+
   const jar = jarFromString(cookie);
-  const task = runAccountRenewal(jar, accountId);
-  accountLocks.set(accountId, task);
-  try { return await task; }
-  finally { if (accountLocks.get(accountId) === task) accountLocks.delete(accountId); }
+  const lock = {
+    sourceCookie: cookie,
+    promise: runAccountRenewal(jar, accountId, cookie),
+  };
+  accountLocks.set(accountId, lock);
+  try { return await lock.promise; }
+  finally { if (accountLocks.get(accountId) === lock) accountLocks.delete(accountId); }
 }
 function meta(html, wanted) {
   const tags = html.match(/<meta\b[^>]*>/gi) || [];
