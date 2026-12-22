@@ -170,6 +170,9 @@ export class TrpcService {
 
   getBlockedAccountIds() {
     const today = this.getTodayDate();
+    for (const date of blockedAccountsMap.keys()) {
+      if (date !== today) blockedAccountsMap.delete(date);
+    }
     const disabledAccounts = blockedAccountsMap.get(today) || [];
     this.logger.debug('disabledAccounts: ', disabledAccounts);
     return disabledAccounts.filter(Boolean);

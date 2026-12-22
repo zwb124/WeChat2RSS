@@ -2,7 +2,7 @@ name: Build and publish Docker image
 
 on:
   push:
-    branches: [main, 'feat/independent-brand-redesign']
+    branches: [main]
     tags: ["v*"]
   workflow_dispatch:
 

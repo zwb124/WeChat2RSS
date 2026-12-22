@@ -194,6 +194,18 @@ function replaceJar(target, cookie) {
   target.clear();
   for (const [key, value] of jarFromString(cookie)) target.set(key, value);
 }
+function rememberAccountCookie(accountId, jar, epoch) {
+  if (accountEpoch(accountId) !== epoch) return;
+  const cookie = cookieString(jar);
+  if (!cookie) return;
+  renewTimes.set(accountId, Date.now());
+  accountCookies.set(accountId, { sourceCookie: cookie, cookie, epoch });
+}
+function accountSessionChangedError() {
+  const error = new Error('账号登录凭证已更新，请重新发起本次请求');
+  error.status = 401;
+  return error;
+}
 async function runAccountRenewal(jar, accountId, sourceCookie, epoch = accountEpoch(accountId)) {
   if (!jar.has('wr_vid') || !jar.has('wr_rt')) {
     const error = new Error('账号 Cookie 缺少 wr_vid 或 wr_rt，无法自动续期，请重新扫码登录'); error.status = 401; throw error;
@@ -359,7 +371,9 @@ async function getMpInfo(articleUrl, cookie, accountId) {
   const numericId = directId ? directId.slice('MP_WXS_'.length) : decodeBiz(biz);
   if (!numericId) throw new Error('无法从文章链接解析公众号标识，请确认这是 mp.weixin.qq.com 的公众号文章链接');
   const mpId = 'MP_WXS_' + numericId;
+  const epoch = accountEpoch(accountId);
   const refreshed = await refreshAccountCookie(cookie, accountId);
+  if (accountEpoch(accountId) !== epoch) throw accountSessionChangedError();
   const jar = jarFromString(refreshed);
   const info = await authenticatedJson(
     BASE + '/web/book/info?bookId=' + encodeURIComponent(mpId),
@@ -378,13 +392,17 @@ async function getMpInfo(articleUrl, cookie, accountId) {
   const name = book.title || book.name || meta(html, 'og:site_name') || meta(html, 'author') || '微信公众号';
   const cover = book.cover || book.coverUrl || meta(html, 'og:image');
   const intro = book.intro || book.description || meta(html, 'og:description') || '';
+  if (accountEpoch(accountId) !== epoch) throw accountSessionChangedError();
+  rememberAccountCookie(accountId, jar, epoch);
   return {
     data: [{ id: mpId, cover, name, intro, updateTime: Math.floor(Date.now() / 1000) }],
     cookie: cookieString(jar),
   };
 }
 async function getArticles(mpId, page, cookie, accountId) {
+  const epoch = accountEpoch(accountId);
   const refreshed = await refreshAccountCookie(cookie, accountId);
+  if (accountEpoch(accountId) !== epoch) throw accountSessionChangedError();
   const jar = jarFromString(refreshed);
   const offset = Math.max(0, (page - 1) * 20);
   const data = await authenticatedJson(
@@ -411,6 +429,8 @@ async function getArticles(mpId, page, cookie, accountId) {
       });
     }
   }
+  if (accountEpoch(accountId) !== epoch) throw accountSessionChangedError();
+  rememberAccountCookie(accountId, jar, epoch);
   return { data: articles, cookie: cookieString(jar) };
 }
 async function createLogin() {
