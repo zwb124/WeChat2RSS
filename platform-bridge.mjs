@@ -218,7 +218,16 @@ async function authenticatedJson(url, jar, options, accountId, expectedEpoch = a
   } catch (error) {
     const code = Number(error && error.wereadCode || 0);
     const status = Number(error && error.status || 0);
-    const expired = status === 401 || [401, -2012, -2010, -2013, -2041].includes(code);
+    // -2041 is WeRead's verification-required response, not an expired
+    // session. Keep the account enabled and surface an actionable challenge.
+    if (code === -2041) {
+      const verification = new Error('微信读书要求进行安全验证（-2041），请先在微信读书客户端完成验证，再重新同步；账号不会因此被禁用。');
+      verification.status = 403;
+      verification.wereadCode = code;
+      verification.loginStage = 'verification_required';
+      throw verification;
+    }
+    const expired = status === 401 || [401, -2012, -2010, -2013].includes(code);
     if (!expired) throw error;
     if (accountEpoch(accountId) !== expectedEpoch) throw accountSessionChangedError();
 
@@ -607,7 +616,11 @@ function send(res, status, data, cookie) {
 function authError(error) {
   const status = Number(error.status || 0);
   const code = Number(error.wereadCode || 0);
-  if (status === 401 || code === -2012 || code === -2010 || code === -2013 || code === -2041 || code === 401) {
+  if (code === -2041) {
+    error.message = 'WeReadErrorVerification: ' + error.message;
+    return 403;
+  }
+  if (status === 401 || code === -2012 || code === -2010 || code === -2013 || code === 401) {
     error.message = 'WeReadError401: ' + error.message;
     return 401;
   }
