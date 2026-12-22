@@ -16,6 +16,7 @@ const AccountPage = () => {
   const [count, setCount] = useState(0);
   const loginHandled = useRef(false);
   const lastLoginMessage = useRef('');
+  const lastLoginPollError = useRef('');
   const { refetch, data, isFetching } = trpc.account.list.useQuery({});
   const queryUtils = trpc.useUtils();
   const { mutateAsync: updateAccount } = trpc.account.edit.useMutation({});
@@ -42,6 +43,7 @@ const AccountPage = () => {
     setCount(0);
     loginHandled.current = false;
     lastLoginMessage.current = '';
+    lastLoginPollError.current = '';
     createLoginUrl().catch((error) => {
       toast.error('二维码生成失败', {
         description: error instanceof Error ? error.message : '请稍后重试',
@@ -49,7 +51,7 @@ const AccountPage = () => {
     });
   };
 
-  const { data: loginResult } = trpc.platform.getLoginResult.useQuery(
+  const { data: loginResult, error: loginPollError } = trpc.platform.getLoginResult.useQuery(
     { id: loginData?.uuid ?? '' },
     {
       refetchIntervalInBackground: false,
@@ -77,6 +79,18 @@ const AccountPage = () => {
       },
     },
   );
+
+  useEffect(() => {
+    if (!loginPollError || !loginData?.uuid) return;
+    const message = loginPollError instanceof Error
+      ? loginPollError.message
+      : '登录状态查询失败，请检查网络后重新生成二维码';
+    setCount(0);
+    if (lastLoginPollError.current !== message) {
+      lastLoginPollError.current = message;
+      toast.error('登录状态查询失败', { description: message });
+    }
+  }, [loginPollError, loginData?.uuid]);
 
   useEffect(() => {
     if (!count || !isOpen) return;
@@ -193,8 +207,8 @@ const AccountPage = () => {
                     <div className="w2r-qr-loading"><Spinner /> 正在生成登录二维码…</div>
                   ) : (
                     <div className="w2r-qr-expired">
-                      <strong>{loginUrlError ? '二维码生成失败' : '二维码已失效'}</strong>
-                      <span>{loginUrlError?.message || loginResult?.message || '请重新生成二维码后扫码登录。'}</span>
+                      <strong>{loginUrlError ? '二维码生成失败' : loginPollError ? '登录状态查询失败' : '二维码已失效'}</strong>
+                      <span>{loginUrlError?.message || loginPollError?.message || loginResult?.message || '请重新生成二维码后扫码登录。'}</span>
                       <Button color="primary" size="sm" onPress={startLogin}>重新生成二维码</Button>
                     </div>
                   )}
