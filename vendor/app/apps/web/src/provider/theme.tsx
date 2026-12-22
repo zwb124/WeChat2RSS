@@ -7,7 +7,13 @@ function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <NextUIProvider navigate={navigate}>
-      <NextThemesProvider attribute="class" enableSystem>
+      <NextThemesProvider
+        attribute="class"
+        defaultTheme="system"
+        enableSystem
+        enableColorScheme
+        storageKey="wechat2rss-theme"
+      >
         {children}
       </NextThemesProvider>
     </NextUIProvider>
