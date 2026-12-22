@@ -196,7 +196,12 @@ async function forceRefreshAccountCookie(jar, accountId) {
   // but do not apply its result to the new login credentials.
   const existingLock = accountLocks.get(accountId);
   if (existingLock) {
-    const renewed = await existingLock.promise;
+    let renewed;
+    try {
+      renewed = await existingLock.promise;
+    } catch (error) {
+      if (existingLock.sourceCookie === incomingCookie) throw error;
+    }
     if (existingLock.sourceCookie === incomingCookie) {
       replaceJar(jar, renewed);
       return renewed;
@@ -234,7 +239,12 @@ async function refreshAccountCookie(cookie, accountId) {
 
   const existingLock = accountLocks.get(accountId);
   if (existingLock) {
-    const refreshed = await existingLock.promise;
+    let refreshed;
+    try {
+      refreshed = await existingLock.promise;
+    } catch (error) {
+      if (existingLock.sourceCookie === cookie) throw error;
+    }
     if (existingLock.sourceCookie === cookie) return refreshed;
   }
 
