@@ -249,7 +249,7 @@ export class FeedsService {
       // article cover in the HTML body as well, unless the full text already
       // contains that image.
       const coverUrl = String(picUrl || '').trim();
-      if (coverUrl && !/<img\\b[^>]*\\bsrc=["']?[^>]*>/i.test(content)) {
+      if (coverUrl && !/<img\b[^>]*\bsrc\s*=/i.test(content)) {
         const safeCoverUrl = coverUrl
           .replace(/&/g, '&amp;')
           .replace(/"/g, '&quot;')
