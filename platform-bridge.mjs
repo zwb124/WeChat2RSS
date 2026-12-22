@@ -13,6 +13,30 @@ const accountLocks = new Map();
 // Cache renewal results against the exact cookie they replaced. This prevents
 // a re-login for the same account ID from being shadowed by an older session.
 const accountCookies = new Map();
+const accountEpochs = new Map();
+
+function accountEpoch(accountId) {
+  return accountEpochs.get(accountId) || 0;
+}
+function invalidateAccountSession(accountId) {
+  accountEpochs.set(accountId, accountEpoch(accountId) + 1);
+  renewTimes.delete(accountId);
+  accountCookies.delete(accountId);
+}
+function pruneExpiredState() {
+  const now = Date.now();
+  for (const [sessionId, session] of loginSessions) {
+    if (now - session.createdAt > 10 * 60 * 1000) loginSessions.delete(sessionId);
+  }
+  for (const [accountId, renewedAt] of renewTimes) {
+    if (now - renewedAt > 2 * 60 * 60 * 1000) {
+      renewTimes.delete(accountId);
+      accountCookies.delete(accountId);
+    }
+  }
+}
+const statePruneTimer = setInterval(pruneExpiredState, 5 * 60 * 1000);
+statePruneTimer.unref?.();
 
 function headers(cookie) {
   return {
@@ -170,48 +194,45 @@ function replaceJar(target, cookie) {
   target.clear();
   for (const [key, value] of jarFromString(cookie)) target.set(key, value);
 }
-async function runAccountRenewal(jar, accountId, sourceCookie) {
+async function runAccountRenewal(jar, accountId, sourceCookie, epoch = accountEpoch(accountId)) {
   if (!jar.has('wr_vid') || !jar.has('wr_rt')) {
     const error = new Error('账号 Cookie 缺少 wr_vid 或 wr_rt，无法自动续期，请重新扫码登录'); error.status = 401; throw error;
   }
   await renewJar(jar);
   await verifyJar(jar);
   const cookie = cookieString(jar);
-  renewTimes.set(accountId, Date.now());
-  accountCookies.set(accountId, { sourceCookie, cookie });
+  // An account may be deleted or re-authenticated while renewal is in flight.
+  // Never let that old operation repopulate the invalidated session cache.
+  if (accountEpoch(accountId) === epoch) {
+    renewTimes.set(accountId, Date.now());
+    accountCookies.set(accountId, { sourceCookie, cookie, epoch });
+  }
   return cookie;
 }
 async function forceRefreshAccountCookie(jar, accountId) {
   const incomingCookie = cookieString(jar);
+  const epoch = accountEpoch(accountId);
   const cached = accountCookies.get(accountId);
 
-  // Reuse a completed renewal only when it replaced this exact cookie.
-  if (cached && cached.sourceCookie === incomingCookie && cached.cookie !== incomingCookie) {
+  // Reuse a completed renewal only within the same account-session epoch.
+  if (cached && cached.epoch === epoch && cached.sourceCookie === incomingCookie && cached.cookie !== incomingCookie) {
     replaceJar(jar, cached.cookie);
     return cached.cookie;
   }
 
-  // A concurrent request may already be renewing this same cookie. If the
-  // account was re-authenticated meanwhile, wait for the old renewal to end
-  // but do not apply its result to the new login credentials.
+  // Share only a renewal started for this exact cookie and session epoch.
   const existingLock = accountLocks.get(accountId);
-  if (existingLock) {
-    let renewed;
-    try {
-      renewed = await existingLock.promise;
-    } catch (error) {
-      if (existingLock.sourceCookie === incomingCookie) throw error;
-    }
-    if (existingLock.sourceCookie === incomingCookie) {
-      replaceJar(jar, renewed);
-      return renewed;
-    }
+  if (existingLock && existingLock.epoch === epoch && existingLock.sourceCookie === incomingCookie) {
+    const renewed = await existingLock.promise;
+    replaceJar(jar, renewed);
+    return renewed;
   }
 
   const renewalJar = jarFromString(incomingCookie);
   const lock = {
     sourceCookie: incomingCookie,
-    promise: runAccountRenewal(renewalJar, accountId, incomingCookie),
+    epoch,
+    promise: runAccountRenewal(renewalJar, accountId, incomingCookie, epoch),
   };
   accountLocks.set(accountId, lock);
   try {
@@ -223,14 +244,16 @@ async function forceRefreshAccountCookie(jar, accountId) {
   }
 }
 async function refreshAccountCookie(cookie, accountId) {
+  const epoch = accountEpoch(accountId);
   const cached = accountCookies.get(accountId);
-  if (cached && cached.sourceCookie === cookie && cached.cookie !== cookie) {
+  if (cached && cached.epoch === epoch && cached.sourceCookie === cookie && cached.cookie !== cookie) {
     cookie = cached.cookie;
   }
 
   const now = Date.now();
   if (
     cached &&
+    cached.epoch === epoch &&
     cached.cookie === cookie &&
     now - (renewTimes.get(accountId) || 0) < 35 * 60 * 1000
   ) {
@@ -238,20 +261,15 @@ async function refreshAccountCookie(cookie, accountId) {
   }
 
   const existingLock = accountLocks.get(accountId);
-  if (existingLock) {
-    let refreshed;
-    try {
-      refreshed = await existingLock.promise;
-    } catch (error) {
-      if (existingLock.sourceCookie === cookie) throw error;
-    }
-    if (existingLock.sourceCookie === cookie) return refreshed;
+  if (existingLock && existingLock.epoch === epoch && existingLock.sourceCookie === cookie) {
+    return existingLock.promise;
   }
 
   const jar = jarFromString(cookie);
   const lock = {
     sourceCookie: cookie,
-    promise: runAccountRenewal(jar, accountId, cookie),
+    epoch,
+    promise: runAccountRenewal(jar, accountId, cookie, epoch),
   };
   accountLocks.set(accountId, lock);
   try { return await lock.promise; }
@@ -480,6 +498,15 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://' + (req.headers.host || 'localhost'));
   try {
     if (req.method === 'GET' && url.pathname === '/health') return send(res, 200, { ok: true });
+    if (req.method === 'POST' && url.pathname === '/api/v2/internal/accounts/invalidate') {
+      const remoteAddress = String(req.socket.remoteAddress || '');
+      const isLoopback = remoteAddress === '127.0.0.1' || remoteAddress === '::1' || remoteAddress === '::ffff:127.0.0.1';
+      if (!isLoopback) return send(res, 403, { message: '仅允许本机调用' });
+      const id = String(req.headers.xid || '').trim();
+      if (!id) return send(res, 400, { message: '缺少账号 ID' });
+      invalidateAccountSession(id);
+      return send(res, 200, { ok: true });
+    }
     if (req.method === 'GET' && url.pathname === '/api/v2/login/platform') {
       return send(res, 200, await createLogin());
     }

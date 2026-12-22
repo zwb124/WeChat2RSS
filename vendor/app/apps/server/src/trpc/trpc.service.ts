@@ -140,6 +140,20 @@ export class TrpcService {
     );
   }
 
+  async invalidatePlatformAccountSession(accountId: string) {
+    try {
+      await this.request.post(
+        '/api/v2/internal/accounts/invalidate',
+        {},
+        { headers: { xid: accountId }, timeout: 5 * 1e3 },
+      );
+    } catch (error) {
+      // Database changes remain authoritative; an unavailable bridge will
+      // reject stale cache entries by cookie/epoch on the next account request.
+      this.logger.warn(`清理账号（${accountId}）的微信读书会话缓存失败`, error);
+    }
+  }
+
   removeBlockedAccount = (vid: string) => {
     const today = this.getTodayDate();
 
@@ -277,6 +291,7 @@ export class TrpcService {
   };
 
   private historyTaskToken = 0;
+  private historyTaskRunning = false;
 
   async getHistoryMpArticles(mpId: string) {
     // An empty ID is the UI's stop command. Invalidate the current task so
@@ -293,14 +308,16 @@ export class TrpcService {
       return;
     }
 
-    // Only one history crawl may own the shared progress state at a time.
-    if (this.inProgressHistoryMp.id) {
+    // A stopped task may still be finishing its current network request.
+    // Do not start another crawl until that request has settled.
+    if (this.historyTaskRunning) {
       this.logger.log(
-        `getHistoryMpArticles(${mpId}) skipped; ${this.inProgressHistoryMp.id} is already running`,
+        `getHistoryMpArticles(${mpId}) skipped; another history task is still settling`,
       );
       return;
     }
 
+    this.historyTaskRunning = true;
     const taskToken = ++this.historyTaskToken;
     this.inProgressHistoryMp = {
       id: mpId,
@@ -362,6 +379,7 @@ export class TrpcService {
     } catch (error) {
       this.logger.error(`getHistoryMpArticles(${mpId}) failed`, error);
     } finally {
+      this.historyTaskRunning = false;
       // A stopped task must not overwrite progress belonging to a newer task.
       if (taskToken === this.historyTaskToken) {
         this.inProgressHistoryMp = {

@@ -98,6 +98,7 @@ export class TrpcRouter {
           update: data,
           create: input,
         });
+        await this.trpcService.invalidatePlatformAccountSession(id);
         this.trpcService.removeBlockedAccount(id);
 
         return account;
@@ -119,6 +120,9 @@ export class TrpcRouter {
           where: { id },
           data,
         });
+        if (data.token) {
+          await this.trpcService.invalidatePlatformAccountSession(id);
+        }
         this.trpcService.removeBlockedAccount(id);
         return account;
       }),
@@ -126,6 +130,7 @@ export class TrpcRouter {
       .input(z.string())
       .mutation(async ({ input: id }) => {
         await this.prismaService.account.delete({ where: { id } });
+        await this.trpcService.invalidatePlatformAccountSession(id);
         this.trpcService.removeBlockedAccount(id);
 
         return id;
