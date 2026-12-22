@@ -23,7 +23,7 @@ function getRequestAccountToken(headers: any): string {
     headers?.get?.('Authorization') ??
     headers?.Authorization ??
     headers?.authorization;
-  return String(authorization || '').replace(/^Bearer\\s+/i, '');
+  return String(authorization || '').replace(/^Bearer\s+/i, '');
 }
 
 @Injectable()
