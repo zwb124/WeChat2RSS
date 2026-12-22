@@ -10,10 +10,8 @@ const PORT = Number(process.env.BRIDGE_PORT || 4100);
 const BASE = 'https://weread.qq.com';
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 const loginSessions = new Map();
-const renewTimes = new Map();
-const accountLocks = new Map();
-// Cache renewal results against the exact cookie they replaced. This prevents
-// a re-login for the same account ID from being shadowed by an older session.
+// Cache the latest cookie returned by successful account requests. This keeps
+// Set-Cookie updates synchronized without inventing a separate renewal flow.
 const accountCookies = new Map();
 const accountEpochs = new Map();
 
@@ -22,7 +20,6 @@ function accountEpoch(accountId) {
 }
 function invalidateAccountSession(accountId) {
   accountEpochs.set(accountId, accountEpoch(accountId) + 1);
-  renewTimes.delete(accountId);
   accountCookies.delete(accountId);
 }
 function pruneExpiredState() {
@@ -30,11 +27,8 @@ function pruneExpiredState() {
   for (const [sessionId, session] of loginSessions) {
     if (now - session.createdAt > 10 * 60 * 1000) loginSessions.delete(sessionId);
   }
-  for (const [accountId, renewedAt] of renewTimes) {
-    if (now - renewedAt > 2 * 60 * 60 * 1000) {
-      renewTimes.delete(accountId);
-      accountCookies.delete(accountId);
-    }
+  for (const [accountId, cached] of accountCookies) {
+    if (now - cached.updatedAt > 2 * 60 * 60 * 1000) accountCookies.delete(accountId);
   }
 }
 const statePruneTimer = setInterval(pruneExpiredState, 5 * 60 * 1000);
@@ -186,160 +180,57 @@ async function jsonResponse(response, diagnostic) {
   }
   return data;
 }
-async function renewJar(jar) {
-  const response = await request(BASE + '/web/login/renewal', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json;charset=UTF-8' },
-    body: JSON.stringify({ rq: '%2Fweb%2Fbook%2Fread', ql: false }),
-  }, jar);
-  const body = await response.text();
-  if (!response.ok) { const error = new Error('Cookie 续期失败（HTTP ' + response.status + '）'); error.status = response.status; throw error; }
-  let data = {};
-  try { data = JSON.parse(body); } catch {}
-  const code = Number(data && (data.errCode ?? data.errcode) || 0);
-  if (code !== 0) { const error = new Error((data && (data.errMsg || data.errmsg)) || '微信读书拒绝续期 Cookie'); error.status = response.status; error.wereadCode = code; throw error; }
-  return cookieString(jar);
-}
-async function verifyJar(jar) {
-  const response = await request(BASE + '/web/shelf/sync?userVid=&synckey=0', {}, jar);
-  const data = await jsonResponse(response);
-
-  // An empty shelf is valid, but a successful JSON response without the
-  // documented books array is not sufficient proof of an authenticated session.
-  if (!data || typeof data !== 'object' || !Array.isArray(data.books)) {
-    const error = new Error('微信读书登录状态校验失败：书架接口未返回有效数据，请重新扫码登录');
-    error.status = 502;
-    throw error;
-  }
-
-  return true;
-}
-async function authenticatedJson(url, jar, options, accountId, expectedEpoch = accountEpoch(accountId)) {
-  let response = await request(url, options || {}, jar);
-  try {
-    return await jsonResponse(response);
-  } catch (error) {
-    const code = Number(error && error.wereadCode || 0);
-    const status = Number(error && error.status || 0);
-    const expired = status === 401 || [401, -2012, -2010, -2041].includes(code);
-    if (!expired) throw error;
-    if (accountEpoch(accountId) !== expectedEpoch) throw accountSessionChangedError();
-
-    // A cached renewal timestamp must not prevent recovery after the API
-    // explicitly rejects the current session. Serialize forced renewals per
-    // account and reuse the resulting cookie for concurrent stale requests.
-    await forceRefreshAccountCookie(jar, accountId, expectedEpoch);
-    if (accountEpoch(accountId) !== expectedEpoch) throw accountSessionChangedError();
-
-    response = await request(url, options || {}, jar);
-    return jsonResponse(response);
-  }
-}
-function replaceJar(target, cookie) {
-  target.clear();
-  for (const [key, value] of jarFromString(cookie)) target.set(key, value);
-}
-function rememberAccountCookie(accountId, jar, epoch) {
-  if (accountEpoch(accountId) !== epoch) return;
-  const cookie = cookieString(jar);
-  if (!cookie) return;
-  renewTimes.set(accountId, Date.now());
-  accountCookies.set(accountId, { sourceCookie: cookie, cookie, epoch });
-}
 function accountSessionChangedError() {
   const error = new Error('账号登录凭证已更新，请重新发起本次请求');
   error.status = 401;
   return error;
 }
-async function runAccountRenewal(jar, accountId, sourceCookie, epoch = accountEpoch(accountId)) {
-  if (!jar.has('wr_vid') || !jar.has('wr_rt')) {
-    const error = new Error('账号 Cookie 缺少 wr_vid 或 wr_rt，无法自动续期，请重新扫码登录'); error.status = 401; throw error;
-  }
-  await renewJar(jar);
-  await verifyJar(jar);
+function rememberAccountCookie(accountId, jar, epoch) {
+  if (accountEpoch(accountId) !== epoch) return;
   const cookie = cookieString(jar);
-  // An account may be deleted or re-authenticated while renewal is in flight.
-  // Never let that old operation repopulate the invalidated session cache.
-  if (accountEpoch(accountId) === epoch) {
-    renewTimes.set(accountId, Date.now());
-    accountCookies.set(accountId, { sourceCookie, cookie, epoch });
+  if (!cookie) return;
+  accountCookies.set(accountId, {
+    sourceCookie: cookie,
+    cookie,
+    epoch,
+    updatedAt: Date.now(),
+  });
+}
+function cookieForAccount(cookie, accountId, epoch = accountEpoch(accountId)) {
+  if (accountEpoch(accountId) !== epoch) throw accountSessionChangedError();
+  const cached = accountCookies.get(accountId);
+  if (cached && cached.epoch === epoch && cached.sourceCookie === cookie) {
+    return cached.cookie;
   }
   return cookie;
 }
-async function forceRefreshAccountCookie(jar, accountId, expectedEpoch = accountEpoch(accountId)) {
-  const incomingCookie = cookieString(jar);
-  const epoch = expectedEpoch;
-  if (accountEpoch(accountId) !== epoch) throw accountSessionChangedError();
-  const cached = accountCookies.get(accountId);
-
-  // Reuse a completed renewal only within the same account-session epoch.
-  if (cached && cached.epoch === epoch && cached.sourceCookie === incomingCookie && cached.cookie !== incomingCookie) {
-    replaceJar(jar, cached.cookie);
-    return cached.cookie;
-  }
-
-  // Share only a renewal started for this exact cookie and session epoch.
-  const existingLock = accountLocks.get(accountId);
-  if (existingLock && existingLock.epoch === epoch && existingLock.sourceCookie === incomingCookie) {
-    const renewed = await existingLock.promise;
-    if (accountEpoch(accountId) !== epoch) throw accountSessionChangedError();
-    replaceJar(jar, renewed);
-    return renewed;
-  }
-
-  const renewalJar = jarFromString(incomingCookie);
-  const lock = {
-    sourceCookie: incomingCookie,
-    epoch,
-    promise: runAccountRenewal(renewalJar, accountId, incomingCookie, epoch),
-  };
-  accountLocks.set(accountId, lock);
-  try {
-    const cookie = await lock.promise;
-    if (accountEpoch(accountId) !== epoch) throw accountSessionChangedError();
-    replaceJar(jar, cookie);
-    return cookie;
-  } finally {
-    if (accountLocks.get(accountId) === lock) accountLocks.delete(accountId);
-  }
-}
 async function refreshAccountCookie(cookie, accountId, expectedEpoch = accountEpoch(accountId)) {
-  const epoch = expectedEpoch;
-  if (accountEpoch(accountId) !== epoch) throw accountSessionChangedError();
-  const cached = accountCookies.get(accountId);
-  if (cached && cached.epoch === epoch && cached.sourceCookie === cookie && cached.cookie !== cookie) {
-    cookie = cached.cookie;
-  }
-
-  const now = Date.now();
-  if (
-    cached &&
-    cached.epoch === epoch &&
-    cached.cookie === cookie &&
-    now - (renewTimes.get(accountId) || 0) < 35 * 60 * 1000
-  ) {
-    return cookie;
-  }
-
-  const existingLock = accountLocks.get(accountId);
-  if (existingLock && existingLock.epoch === epoch && existingLock.sourceCookie === cookie) {
-    const renewed = await existingLock.promise;
-    if (accountEpoch(accountId) !== epoch) throw accountSessionChangedError();
-    return renewed;
-  }
-
-  const jar = jarFromString(cookie);
-  const lock = {
-    sourceCookie: cookie,
-    epoch,
-    promise: runAccountRenewal(jar, accountId, cookie, epoch),
-  };
-  accountLocks.set(accountId, lock);
+  // The Web QR-login flow already issues the session cookies. The reference
+  // implementation uses them directly and does not call /web/login/renewal.
+  // Do not proactively renew: WeRead currently rejects that endpoint for
+  // freshly-created QR sessions with business code -12013.
+  return cookieForAccount(cookie, accountId, expectedEpoch);
+}
+async function authenticatedJson(url, jar, options, accountId, expectedEpoch = accountEpoch(accountId)) {
+  const response = await request(url, options || {}, jar);
   try {
-    const renewed = await lock.promise;
-    if (accountEpoch(accountId) !== epoch) throw accountSessionChangedError();
-    return renewed;
-  } finally { if (accountLocks.get(accountId) === lock) accountLocks.delete(accountId); }
+    return await jsonResponse(response);
+  } catch (error) {
+    const code = Number(error && error.wereadCode || 0);
+    const status = Number(error && error.status || 0);
+    const expired = status === 401 || [401, -2012, -2010, -2013, -2041].includes(code);
+    if (!expired) throw error;
+    if (accountEpoch(accountId) !== expectedEpoch) throw accountSessionChangedError();
+
+    // The reference client does not attempt an undocumented cookie renewal
+    // after an authentication rejection. Ask for a fresh QR login instead
+    // of retrying the same rejected session and producing repeated 401s.
+    const auth = new Error('微信读书登录凭证已失效，请重新扫码登录（上游拒绝当前 Web 会话）');
+    auth.status = 401;
+    auth.wereadCode = code || error.wereadCode || 0;
+    auth.loginStage = 'authenticated_request';
+    throw auth;
+  }
 }
 function meta(html, wanted) {
   const tags = html.match(/<meta\b[^>]*>/gi) || [];
@@ -555,68 +446,48 @@ async function pollLogin(uuid) {
     }
 
     stage = 'credential_extract';
+    // Match the maintained reference client: credentials come from the
+    // cookies set by getLoginInfo, not from a synthesized vid or a later
+    // profile/renewal request. Preserve every cookie, including optional
+    // wr_rt, wr_ql, wr_fp and any future cookies returned by WeRead.
+    const vid = String(session.jar.get('wr_vid') || '');
     const rawVid = data.webLoginVid ?? data.vid ?? data.userVid ??
       inner.webLoginVid ?? inner.vid ?? inner.userVid ?? '';
-    const vid = String(rawVid);
     loginDiagnostic(stage, {
-      vidPresent: Boolean(vid),
-      vidType: typeof rawVid,
-      vidIsNumeric: typeof rawVid === 'number' || /^\d+$/.test(vid),
-      cookieNames: cookieNames(session.jar),
-    });
-    if (!vid) throw new Error('扫码成功，但微信读书未返回用户 ID');
-    session.jar.set('wr_vid', vid);
-
-    // The Web profile request is part of the login handshake: WeRead may add
-    // account/profile cookies only after this request. Do it before checking
-    // the final cookie set or attempting renewal.
-    stage = 'user_profile';
-    const userResponse = await request(
-      BASE + '/web/user?userVid=' + encodeURIComponent(vid),
-      {},
-      session.jar,
-    );
-    let username = vid;
-    let user = {};
-    if (userResponse.ok) {
-      user = await userResponse.json().catch(() => ({}));
-      username = user.name || user.nickName || user.userName || user.username || vid;
-    } else {
-      const error = new Error('微信读书用户会话初始化失败（HTTP ' + userResponse.status + '）');
-      error.status = userResponse.status;
-      throw error;
-    }
-    loginDiagnostic(stage, {
-      httpStatus: userResponse.status,
-      responseKeys: Object.keys(user || {}).sort(),
+      vidCookiePresent: Boolean(vid),
+      responseVidPresent: rawVid !== '' && rawVid != null,
+      responseVidType: typeof rawVid,
       cookieNames: cookieNames(session.jar),
     });
 
     stage = 'cookie_check';
-    const requiredCookies = ['wr_fp', 'wr_vid', 'wr_skey', 'wr_rt'];
+    const requiredCookies = ['wr_vid', 'wr_skey'];
     const missingCookies = requiredCookies.filter((name) => !session.jar.has(name) || !session.jar.get(name));
+    const optionalCookies = ['wr_rt', 'wr_ql', 'wr_fp'];
     loginDiagnostic(stage, {
       requiredCookies,
       missingCookies,
+      optionalCookiesPresent: optionalCookies.filter((name) => Boolean(session.jar.get(name))),
       cookieNames: cookieNames(session.jar),
     });
     if (missingCookies.length) {
-      const error = new Error('扫码已确认，但网页登录凭证不完整，缺少：' + missingCookies.join(', ') + '。请重新扫码；若持续出现，请提供脱敏诊断日志。');
+      const error = new Error('扫码已确认，但微信读书没有签发完整网页会话，缺少：' + missingCookies.join(', ') + '。请重新扫码；若持续出现，请提供脱敏诊断日志。');
       error.status = 401;
       throw error;
     }
 
-    stage = 'renewal';
-    await renewJar(session.jar);
-    loginDiagnostic(stage, { result: 'ok', cookieNames: cookieNames(session.jar) });
-
-    stage = 'verify_shelf';
-    await verifyJar(session.jar);
-    loginDiagnostic(stage, { result: 'ok', cookieNames: cookieNames(session.jar) });
-
+    // Do not call /web/user, /web/login/renewal or /web/shelf/sync here.
+    // The reference QR flow treats the issued wr_vid + wr_skey pair as the
+    // login result and persists the entire cookie jar unchanged.
     const cookie = cookieString(session.jar);
+    if (!cookie) throw new Error('微信读书扫码成功，但没有可保存的登录 Cookie');
     loginSessions.delete(uuid);
-    return { vid, token: cookie, username };
+    loginDiagnostic('login_complete', {
+      result: 'ok',
+      cookieNames: cookieNames(session.jar),
+      optionalCookiesPresent: optionalCookies.filter((name) => Boolean(session.jar.get(name))),
+    });
+    return { vid, token: cookie, username: vid };
   } catch (error) {
     if (!error.loginStage) error.loginStage = stage;
     loginDiagnostic(stage, {
