@@ -17,6 +17,15 @@ dayjs.extend(timezone);
  */
 const blockedAccountsMap = new Map<string, string[]>();
 
+// Ignore delayed responses from an account session that has since been replaced.
+function getRequestAccountToken(headers: any): string {
+  const authorization =
+    headers?.get?.('Authorization') ??
+    headers?.Authorization ??
+    headers?.authorization;
+  return String(authorization || '').replace(/^Bearer\\s+/i, '');
+}
+
 @Injectable()
 export class TrpcService {
   trpc = initTRPC.create();
@@ -56,13 +65,20 @@ export class TrpcService {
         // account requests. Persist them so renewal survives container restarts.
         const requestHeaders = response.config.headers as any;
         const accountId = requestHeaders?.get?.('xid') ?? requestHeaders?.xid;
+        const requestToken = getRequestAccountToken(requestHeaders);
         const refreshedCookie = response.headers['x-wechat2rss-cookie'];
-        if (accountId && refreshedCookie) {
+        if (accountId && requestToken && refreshedCookie) {
           try {
-            await this.prismaService.account.update({
-              where: { id: String(accountId) },
+            // Only persist this response if the account still has the exact
+            // token used to make the request. A delayed old-session response
+            // must never overwrite a newer QR login.
+            const result = await this.prismaService.account.updateMany({
+              where: { id: String(accountId), token: requestToken },
               data: { token: decodeURIComponent(String(refreshedCookie)) },
             });
+            if (result.count === 0) {
+              this.logger.debug(`忽略账号（${String(accountId)}）旧会话返回的 Cookie`);
+            }
           } catch (error) {
             this.logger.error('保存自动续期后的微信读书 Cookie 失败', error);
           }
@@ -74,25 +90,42 @@ export class TrpcService {
         const errMsg = String(error.response?.data?.message || error.message || '');
         const requestHeaders = error.config?.headers as any;
         const id = requestHeaders?.get?.('xid') ?? requestHeaders?.xid;
+        const requestToken = getRequestAccountToken(requestHeaders);
         const today = this.getTodayDate();
 
         if (errMsg.includes('WeReadError401')) {
-          // 账号失效
-          if (id) {
-            await this.prismaService.account.update({
-              where: { id: String(id) },
+          // A delayed 401 from an old session must not invalidate a new QR login.
+          if (id && requestToken) {
+            const result = await this.prismaService.account.updateMany({
+              where: { id: String(id), token: requestToken },
               data: { status: statusMap.INVALID },
             });
+            if (result.count > 0) {
+              this.logger.error(`账号（${id}）登录失效，已禁用`);
+            } else {
+              this.logger.log(`忽略账号（${id}）旧会话返回的登录失效响应`);
+            }
+          } else {
+            this.logger.error('收到无法确认所属会话的登录失效响应，未修改账号状态');
           }
-          this.logger.error(`账号（${id || '未知'}）登录失效，已禁用`);
         } else if (errMsg.includes('WeReadError429')) {
-          // 微信读书对单个账号限流：当天暂时排除此账号，避免重试继续命中。
-          const blockedAccounts = blockedAccountsMap.get(today) || [];
-          if (id && !blockedAccounts.includes(String(id))) {
-            blockedAccounts.push(String(id));
+          // Do not let a stale session's rate-limit response block a fresh login.
+          const currentAccount = id && requestToken
+            ? await this.prismaService.account.findFirst({
+                where: { id: String(id), token: requestToken },
+                select: { id: true },
+              })
+            : null;
+          if (currentAccount) {
+            const blockedAccounts = blockedAccountsMap.get(today) || [];
+            if (!blockedAccounts.includes(String(id))) {
+              blockedAccounts.push(String(id));
+            }
+            blockedAccountsMap.set(today, blockedAccounts);
+            this.logger.error(`账号（${id}）请求频繁，已加入当日限制列表`);
+          } else {
+            this.logger.log(`忽略账号（${id || '未知'}）旧会话返回的限流响应`);
           }
-          blockedAccountsMap.set(today, blockedAccounts);
-          this.logger.error(`账号（${id || '未知'}）请求频繁，已加入当日限制列表`);
         } else if (errMsg.includes('WeReadError400')) {
           this.logger.error(`账号（${id || '未知'}）处理请求参数出错`);
           this.logger.error('WeReadError400: ', errMsg);
