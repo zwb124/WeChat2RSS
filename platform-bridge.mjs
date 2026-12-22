@@ -46,15 +46,58 @@ function setCookiesFromResponse(jar, response) {
 async function request(url, options, jar, timeoutMs) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs || 25000);
+  let target = new URL(url);
+  let method = String((options || {}).method || 'GET').toUpperCase();
+  let body = (options || {}).body;
+
   try {
-    const response = await fetch(url, {
-      ...(options || {}),
-      headers: { ...headers(jar ? cookieString(jar) : ''), ...((options || {}).headers || {}) },
-      signal: controller.signal,
-      redirect: 'follow',
-    });
-    if (jar) setCookiesFromResponse(jar, response);
-    return response;
+    // WeRead may redirect its web endpoints, but account cookies must never be
+    // forwarded to another origin. Capture Set-Cookie on every hop.
+    for (let redirects = 0; redirects <= 5; redirects += 1) {
+      const response = await fetch(target, {
+        ...(options || {}),
+        method,
+        body,
+        headers: {
+          ...headers(jar ? cookieString(jar) : ''),
+          ...((options || {}).headers || {}),
+        },
+        signal: controller.signal,
+        redirect: 'manual',
+      });
+
+      if (jar) setCookiesFromResponse(jar, response);
+
+      const isRedirect = [301, 302, 303, 307, 308].includes(response.status);
+      const location = response.headers.get('location');
+      if (!isRedirect || !location) return response;
+
+      if (redirects === 5) {
+        const error = new Error('微信读书接口重定向次数过多');
+        error.status = 502;
+        throw error;
+      }
+
+      const nextTarget = new URL(location, target);
+      if (nextTarget.protocol !== 'https:' || nextTarget.origin !== BASE) {
+        const error = new Error('微信读书接口跳转到了不受支持的域名，已阻止转发登录凭证');
+        error.status = 502;
+        throw error;
+      }
+
+      if (
+        response.status === 303 ||
+        ((response.status === 301 || response.status === 302) && method !== 'GET' && method !== 'HEAD')
+      ) {
+        method = 'GET';
+        body = undefined;
+      }
+      target = nextTarget;
+    }
+
+    const error = new Error('微信读书接口重定向次数过多');
+    error.status = 502;
+    throw error;
   } finally {
     clearTimeout(timer);
   }
