@@ -464,7 +464,7 @@ const DEVICE_FINGERPRINT_FILE = process.env.WECHAT2RSS_FINGERPRINT_FILE || '/app
 function getDeviceFingerprint() {
   try {
     const existing = readFileSync(DEVICE_FINGERPRINT_FILE, 'utf8').trim();
-    if (/^\\d{1,10}$/.test(existing) && Number(existing) <= 0xffffffff) {
+    if (/^\d{1,10}$/.test(existing) && Number(existing) <= 0xffffffff) {
       return existing;
     }
   } catch (error) {
