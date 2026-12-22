@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 import http from 'node:http';
 import { URL } from 'node:url';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 
 const HOST = process.env.BRIDGE_HOST || '127.0.0.1';
 const PORT = Number(process.env.BRIDGE_PORT || 4100);
@@ -134,9 +136,20 @@ async function jsonResponse(response) {
   let data;
   try { data = JSON.parse(text); }
   catch { const error = new Error('微信读书返回非 JSON（HTTP ' + response.status + '）'); error.status = response.status; throw error; }
-  const code = Number(data && (data.errCode ?? data.errcode) || 0);
+  // Some WeRead gateway errors wrap the actual CGI code/message one level
+  // below the HTTP error envelope: { message, data: { errcode, errmsg } }.
+  const detail = data && data.data && typeof data.data === 'object' ? data.data : {};
+  const codeValue =
+    (data && (data.errCode ?? data.errcode)) ??
+    detail.errCode ?? detail.errcode ?? 0;
+  const code = Number(codeValue);
+  const message =
+    (data && (data.errMsg || data.errmsg)) ||
+    detail.errMsg || detail.errmsg ||
+    (data && data.message) ||
+    ('微信读书请求失败（HTTP ' + response.status + '，错误码 ' + code + '）');
   if (!response.ok || code !== 0) {
-    const error = new Error((data && (data.errMsg || data.errmsg)) || ('微信读书请求失败（HTTP ' + response.status + '，错误码 ' + code + '）'));
+    const error = new Error(message);
     error.status = response.status;
     error.wereadCode = code;
     throw error;
@@ -446,6 +459,27 @@ async function getArticles(mpId, page, cookie, accountId) {
   rememberAccountCookie(accountId, jar, epoch);
   return { data: articles, cookie: cookieString(jar) };
 }
+const DEVICE_FINGERPRINT_FILE = process.env.WECHAT2RSS_FINGERPRINT_FILE || '/app/data/device_fingerprint';
+
+function getDeviceFingerprint() {
+  try {
+    const existing = readFileSync(DEVICE_FINGERPRINT_FILE, 'utf8').trim();
+    if (/^\d{1,10}$/.test(existing) && Number(existing) <= 0xffffffff) {
+      return existing;
+    }
+  } catch (error) {
+    if (!error || error.code !== 'ENOENT') throw error;
+  }
+
+  // WeRead's QR-login flow binds the login session to a stable browser
+  // fingerprint cookie. Keep one random unsigned 32-bit decimal identity per
+  // installation, not per QR attempt or account.
+  const fingerprint = String(randomBytes(4).readUInt32BE(0));
+  mkdirSync(dirname(DEVICE_FINGERPRINT_FILE), { recursive: true });
+  writeFileSync(DEVICE_FINGERPRINT_FILE, fingerprint, { encoding: 'utf8', mode: 0o600 });
+  return fingerprint;
+}
+
 async function createLogin() {
   // QR polling stops when the user closes the dialog or the UI countdown ends.
   // Reclaim abandoned sessions when a new login flow is started.
@@ -457,6 +491,7 @@ async function createLogin() {
   }
 
   const jar = new Map();
+  jar.set('wr_fp', getDeviceFingerprint());
   const response = await request(BASE + '/api/auth/getLoginUid', {}, jar);
   const data = await jsonResponse(response);
   const uid = data.uid || (data.data && data.data.uid);
@@ -517,7 +552,7 @@ function send(res, status, data, cookie) {
 function authError(error) {
   const status = Number(error.status || 0);
   const code = Number(error.wereadCode || 0);
-  if (status === 401 || code === -2012 || code === -2010 || code === -2041 || code === 401) {
+  if (status === 401 || code === -2012 || code === -2010 || code === -2013 || code === -2041 || code === 401) {
     error.message = 'WeReadError401: ' + error.message;
     return 401;
   }
