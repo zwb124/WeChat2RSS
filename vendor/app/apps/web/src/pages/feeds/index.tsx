@@ -261,9 +261,16 @@ const Feeds = () => {
                     onClick={async (ev) => {
                       ev.preventDefault();
                       ev.stopPropagation();
-                      await refreshMpArticles({ mpId: currentMpInfo.id });
-                      await refetchFeedList();
-                      await queryUtils.article.list.reset();
+                      try {
+                        await refreshMpArticles({ mpId: currentMpInfo.id });
+                        await refetchFeedList();
+                        await queryUtils.article.list.reset();
+                        toast.success('公众号文章更新完成');
+                      } catch (error) {
+                        toast.error('公众号文章更新失败', {
+                          description: error instanceof Error ? error.message : '请稍后重试',
+                        });
+                      }
                     }}
                   >
                     {isGetArticlesLoading ? '更新中...' : '立即更新'}
@@ -298,17 +305,26 @@ const Feeds = () => {
                           ev.preventDefault();
                           ev.stopPropagation();
 
-                          if (inProgressHistoryMp?.id === currentMpInfo.id) {
-                            await getHistoryArticles({
-                              mpId: '',
+                          try {
+                            if (inProgressHistoryMp?.id === currentMpInfo.id) {
+                              await getHistoryArticles({ mpId: '' });
+                            } else {
+                              await getHistoryArticles({ mpId: currentMpInfo.id });
+                            }
+                          } catch (error) {
+                            toast.error('历史文章任务操作失败', {
+                              description: error instanceof Error ? error.message : '请稍后重试',
                             });
-                          } else {
-                            await getHistoryArticles({
-                              mpId: currentMpInfo.id,
-                            });
+                            return;
                           }
 
-                          await refetchInProgressHistoryMp();
+                          try {
+                            await refetchInProgressHistoryMp();
+                          } catch (error) {
+                            toast.error('获取历史文章状态失败', {
+                              description: error instanceof Error ? error.message : '请稍后刷新页面',
+                            });
+                          }
                         }}
                       >
                         {inProgressHistoryMp?.id === currentMpInfo.id
@@ -325,14 +341,21 @@ const Feeds = () => {
                     <Switch
                       size="sm"
                       onValueChange={async (value) => {
-                        await updateMpInfo({
-                          id: currentMpInfo.id,
-                          data: {
-                            status: value ? 1 : 0,
-                          },
-                        });
-
-                        await refetchFeedList();
+                        try {
+                          await updateMpInfo({
+                            id: currentMpInfo.id,
+                            data: {
+                              status: value ? 1 : 0,
+                            },
+                          });
+                          await refetchFeedList();
+                          toast.success(value ? '已开启自动更新' : '已暂停自动更新');
+                        } catch (error) {
+                          toast.error('订阅状态更新失败', {
+                            description: error instanceof Error ? error.message : '请稍后重试',
+                          });
+                          await refetchFeedList().catch(() => undefined);
+                        }
                       }}
                       isSelected={currentMpInfo?.status === 1}
                     ></Switch>
@@ -350,9 +373,16 @@ const Feeds = () => {
                       ev.stopPropagation();
 
                       if (window.confirm('确定删除吗？')) {
-                        await deleteFeed(currentMpInfo.id);
-                        navigate('/feeds');
-                        await refetchFeedList();
+                        try {
+                          await deleteFeed(currentMpInfo.id);
+                          navigate('/feeds');
+                          await refetchFeedList();
+                          toast.success('订阅源已删除，已获取的文章仍会保留');
+                        } catch (error) {
+                          toast.error('删除订阅源失败', {
+                            description: error instanceof Error ? error.message : '请稍后重试',
+                          });
+                        }
                       }
                     }}
                   >
@@ -394,9 +424,16 @@ const Feeds = () => {
                     onClick={async (ev) => {
                       ev.preventDefault();
                       ev.stopPropagation();
-                      await refreshMpArticles({});
-                      await refetchFeedList();
-                      await queryUtils.article.list.reset();
+                      try {
+                        await refreshMpArticles({});
+                        await refetchFeedList();
+                        await queryUtils.article.list.reset();
+                        toast.success('全部公众号文章更新完成');
+                      } catch (error) {
+                        toast.error('更新全部文章失败', {
+                          description: error instanceof Error ? error.message : '请稍后重试',
+                        });
+                      }
                     }}
                   >
                     {isRefreshAllMpArticlesRunning || isGetArticlesLoading
