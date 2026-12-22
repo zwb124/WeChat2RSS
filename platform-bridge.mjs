@@ -8,7 +8,7 @@ import { dirname } from 'node:path';
 const HOST = process.env.BRIDGE_HOST || '127.0.0.1';
 const PORT = Number(process.env.BRIDGE_PORT || 4100);
 const BASE = 'https://weread.qq.com';
-const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const loginSessions = new Map();
 // Cache the latest cookie returned by successful account requests. This keeps
 // Set-Cookie updates synchronized without inventing a separate renewal flow.
@@ -254,16 +254,57 @@ function normalizeBiz(value) {
   return candidate.replace(/^["']|["']$/g, '').split(/[&#"'\\s<>]/, 1)[0];
 }
 function extractBizFromHtml(html) {
+  const source = String(html || '');
+  // WeChat article pages have used several equivalent encodings over time:
+  // URL query strings, JSON payloads, inline JS variables and escaped strings.
   const patterns = [
     /(?:[?&]|&amp;|\\u0026)__biz(?:=|%3d|\\u003d|\\x3d)([A-Za-z0-9+/_=%-]+)/i,
     /["']__biz["']\\s*:\\s*["']([^"']+)["']/i,
-    /\\b(?:var|let|const)\\s+biz\\s*=\\s*["']([^"']+)["']/i,
+    /(?:window\\s*\\.\\s*)?\\bbiz\\s*[:=]\\s*["']([^"']+)["']/i,
+    /["']biz["']\\s*,\\s*["']([^"']+)["']/i,
+    /(?:fakeid|ori_username)\\s*[:=]\\s*["']([^"']+)["']/i,
   ];
   for (const pattern of patterns) {
-    const match = String(html || '').match(pattern);
-    if (match && match[1]) return normalizeBiz(match[1]);
+    const match = source.match(pattern);
+    if (match && match[1]) {
+      const value = normalizeBiz(match[1]);
+      if (value) return value;
+    }
+  }
+
+  // Canonical/OpenGraph URLs sometimes carry __biz even when the outer
+  // article URL does not. Extract only the URL-valued metadata attributes.
+  const metaUrls = [
+    /<meta[^>]+(?:property|name)=["'](?:og:url|twitter:url)["'][^>]+content=["']([^"']+)["']/ig,
+    /<link[^>]+rel=["']canonical["'][^>]+href=["']([^"']+)["']/ig,
+  ];
+  for (const pattern of metaUrls) {
+    let match;
+    while ((match = pattern.exec(source))) {
+      try {
+        const candidate = new URL(match[1].replace(/&amp;/g, '&'), 'https://mp.weixin.qq.com');
+        const value = candidate.searchParams.get('__biz');
+        if (value) return normalizeBiz(value);
+      } catch {}
+    }
   }
   return '';
+}
+function describeArticlePage(html, response, finalUrl) {
+  const source = String(html || '');
+  const title = (source.match(/<title[^>]*>([\\s\\S]*?)<\\/title>/i) || [])[1] || '';
+  const cleanTitle = title.replace(/<[^>]*>/g, ' ').replace(/\\s+/g, ' ').trim().slice(0, 100);
+  const challenge = /环境异常|访问过于频繁|操作频繁|验证|验证码|禁止访问|系统繁忙|请在微信客户端打开|请使用微信打开|访问被拒绝/i.test(source);
+  return {
+    httpStatus: response && response.status || 0,
+    finalPath: (() => { try { const u = new URL(finalUrl); return u.pathname.slice(0, 120); } catch { return ''; } })(),
+    htmlLength: source.length,
+    title: cleanTitle,
+    hasBiz: /__biz|\\bbiz\\s*[:=]/i.test(source),
+    hasMpWxsId: /MP_WXS_\\d+/i.test(source),
+    hasArticleBody: /id=["']js_content["']|class=["'][^"']*rich_media_content/i.test(source),
+    looksLikeChallenge: challenge,
+  };
 }
 function decodeBiz(value) {
   const normalized = normalizeBiz(value);
@@ -302,7 +343,14 @@ async function getMpInfo(articleUrl, cookie, accountId) {
   try {
     for (let redirects = 0; redirects <= 5; redirects += 1) {
       page = await fetch(pageUrl, {
-        headers: { 'User-Agent': UA },
+        headers: {
+          'User-Agent': UA,
+          'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
+          'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.7',
+          'Cache-Control': 'no-cache',
+          'Pragma': 'no-cache',
+          'Referer': 'https://mp.weixin.qq.com/',
+        },
         redirect: 'manual',
         signal: pageController.signal,
       });
@@ -347,10 +395,16 @@ async function getMpInfo(articleUrl, cookie, accountId) {
   const directId = (html.match(/MP_WXS_\\d+/) || (articleUrl.match(/MP_WXS_\\d+/) || []))[0] || '';
   const numericId = directId ? directId.slice('MP_WXS_'.length) : decodeBiz(biz);
   if (!numericId) {
+    const pageDiagnostic = describeArticlePage(html, page, page.url || pageUrl.href);
+    console.warn('[WeChat2RSS] article page diagnostic', JSON.stringify(pageDiagnostic));
     const error = new Error(
       biz
-        ? '已读取公众号文章，但无法将 __biz 标识转换为微信读书公众号 ID；请尝试复制微信中的原始文章链接（不要使用第三方短链接）'
-        : '已读取文章页面，但页面和原始链接均未包含公众号 __biz 标识；请确认链接来自 mp.weixin.qq.com 的公众号文章，并复制完整分享链接',
+        ? '已读取公众号文章，但无法将 __biz 标识转换为微信读书公众号 ID；请检查服务日志中的 article page diagnostic'
+        : pageDiagnostic.looksLikeChallenge
+          ? '微信返回了访问验证页面，未能读取公众号文章；请稍后重试或检查 Mac mini 的网络出口'
+          : !pageDiagnostic.hasArticleBody && pageDiagnostic.htmlLength < 12000
+            ? '微信返回的内容不像完整公众号文章页面；请检查服务日志中的 article page diagnostic'
+            : '已读取公众号文章页面，但暂未识别到公众号标识；请检查服务日志中的 article page diagnostic',
     );
     error.loginStage = 'wxs2mp_identifier';
     throw error;
