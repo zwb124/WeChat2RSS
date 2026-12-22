@@ -21,6 +21,12 @@ jobs:
       - name: Checkout deployment repository
         uses: actions/checkout@v4
 
+      - name: Read application version
+        id: version
+        run: |
+          VERSION=$(node -p "require('./vendor/app/package.json').version")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
 
@@ -42,6 +48,7 @@ jobs:
           tags: |
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
             type=raw,value=beta,enable=${{ github.ref == 'refs/heads/main' }}
+            type=raw,value=v${{ steps.version.outputs.version }},enable=${{ github.ref == 'refs/heads/main' }}
             type=ref,event=tag
             type=sha,prefix=sha-
 
