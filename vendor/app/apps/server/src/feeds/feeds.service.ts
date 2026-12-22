@@ -84,6 +84,11 @@ export class FeedsService {
       )!.updateDelayTime;
 
     for (const feed of feeds) {
+      // Spread requests across a random 30–180 second window so multiple
+      // subscriptions are not queried in a predictable burst.
+      const jitterMs = 30_000 + Math.floor(Math.random() * 150_001);
+      this.logger.debug(`feed ${feed.id}; waiting ${Math.round(jitterMs / 1000)}s before refresh`);
+      await new Promise((resolve) => setTimeout(resolve, jitterMs));
       this.logger.debug('feed', feed.id);
       try {
         await this.trpcService.refreshMpArticlesAndUpdateFeed(feed.id);
