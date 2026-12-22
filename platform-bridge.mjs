@@ -171,7 +171,7 @@ async function verifyJar(jar) {
 
   return true;
 }
-async function authenticatedJson(url, jar, options, accountId) {
+async function authenticatedJson(url, jar, options, accountId, expectedEpoch = accountEpoch(accountId)) {
   let response = await request(url, options || {}, jar);
   try {
     return await jsonResponse(response);
@@ -180,11 +180,13 @@ async function authenticatedJson(url, jar, options, accountId) {
     const status = Number(error && error.status || 0);
     const expired = status === 401 || [401, -2012, -2010, -2041].includes(code);
     if (!expired) throw error;
+    if (accountEpoch(accountId) !== expectedEpoch) throw accountSessionChangedError();
 
     // A cached renewal timestamp must not prevent recovery after the API
     // explicitly rejects the current session. Serialize forced renewals per
     // account and reuse the resulting cookie for concurrent stale requests.
-    await forceRefreshAccountCookie(jar, accountId);
+    await forceRefreshAccountCookie(jar, accountId, expectedEpoch);
+    if (accountEpoch(accountId) !== expectedEpoch) throw accountSessionChangedError();
 
     response = await request(url, options || {}, jar);
     return jsonResponse(response);
@@ -221,9 +223,10 @@ async function runAccountRenewal(jar, accountId, sourceCookie, epoch = accountEp
   }
   return cookie;
 }
-async function forceRefreshAccountCookie(jar, accountId) {
+async function forceRefreshAccountCookie(jar, accountId, expectedEpoch = accountEpoch(accountId)) {
   const incomingCookie = cookieString(jar);
-  const epoch = accountEpoch(accountId);
+  const epoch = expectedEpoch;
+  if (accountEpoch(accountId) !== epoch) throw accountSessionChangedError();
   const cached = accountCookies.get(accountId);
 
   // Reuse a completed renewal only within the same account-session epoch.
@@ -236,6 +239,7 @@ async function forceRefreshAccountCookie(jar, accountId) {
   const existingLock = accountLocks.get(accountId);
   if (existingLock && existingLock.epoch === epoch && existingLock.sourceCookie === incomingCookie) {
     const renewed = await existingLock.promise;
+    if (accountEpoch(accountId) !== epoch) throw accountSessionChangedError();
     replaceJar(jar, renewed);
     return renewed;
   }
@@ -249,14 +253,16 @@ async function forceRefreshAccountCookie(jar, accountId) {
   accountLocks.set(accountId, lock);
   try {
     const cookie = await lock.promise;
+    if (accountEpoch(accountId) !== epoch) throw accountSessionChangedError();
     replaceJar(jar, cookie);
     return cookie;
   } finally {
     if (accountLocks.get(accountId) === lock) accountLocks.delete(accountId);
   }
 }
-async function refreshAccountCookie(cookie, accountId) {
-  const epoch = accountEpoch(accountId);
+async function refreshAccountCookie(cookie, accountId, expectedEpoch = accountEpoch(accountId)) {
+  const epoch = expectedEpoch;
+  if (accountEpoch(accountId) !== epoch) throw accountSessionChangedError();
   const cached = accountCookies.get(accountId);
   if (cached && cached.epoch === epoch && cached.sourceCookie === cookie && cached.cookie !== cookie) {
     cookie = cached.cookie;
@@ -274,7 +280,9 @@ async function refreshAccountCookie(cookie, accountId) {
 
   const existingLock = accountLocks.get(accountId);
   if (existingLock && existingLock.epoch === epoch && existingLock.sourceCookie === cookie) {
-    return existingLock.promise;
+    const renewed = await existingLock.promise;
+    if (accountEpoch(accountId) !== epoch) throw accountSessionChangedError();
+    return renewed;
   }
 
   const jar = jarFromString(cookie);
@@ -284,8 +292,11 @@ async function refreshAccountCookie(cookie, accountId) {
     promise: runAccountRenewal(jar, accountId, cookie, epoch),
   };
   accountLocks.set(accountId, lock);
-  try { return await lock.promise; }
-  finally { if (accountLocks.get(accountId) === lock) accountLocks.delete(accountId); }
+  try {
+    const renewed = await lock.promise;
+    if (accountEpoch(accountId) !== epoch) throw accountSessionChangedError();
+    return renewed;
+  } finally { if (accountLocks.get(accountId) === lock) accountLocks.delete(accountId); }
 }
 function meta(html, wanted) {
   const tags = html.match(/<meta\b[^>]*>/gi) || [];
@@ -372,7 +383,7 @@ async function getMpInfo(articleUrl, cookie, accountId) {
   if (!numericId) throw new Error('无法从文章链接解析公众号标识，请确认这是 mp.weixin.qq.com 的公众号文章链接');
   const mpId = 'MP_WXS_' + numericId;
   const epoch = accountEpoch(accountId);
-  const refreshed = await refreshAccountCookie(cookie, accountId);
+  const refreshed = await refreshAccountCookie(cookie, accountId, epoch);
   if (accountEpoch(accountId) !== epoch) throw accountSessionChangedError();
   const jar = jarFromString(refreshed);
   const info = await authenticatedJson(
@@ -380,6 +391,7 @@ async function getMpInfo(articleUrl, cookie, accountId) {
     jar,
     {},
     accountId,
+    epoch,
   ).catch((error) => {
     const status = Number(error && error.status || 0);
     const code = Number(error && error.wereadCode || 0);
@@ -410,6 +422,7 @@ async function getArticles(mpId, page, cookie, accountId) {
     jar,
     {},
     accountId,
+    epoch,
   );
   const articles = [];
   for (const group of (data.reviews || [])) {
