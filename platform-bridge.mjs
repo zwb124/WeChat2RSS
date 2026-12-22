@@ -453,13 +453,63 @@ async function getArticles(mpId, page, cookie, accountId) {
   if (accountEpoch(accountId) !== epoch) throw accountSessionChangedError();
   const jar = jarFromString(refreshed);
   const offset = Math.max(0, (page - 1) * 20);
-  const data = await authenticatedJson(
-    BASE + '/web/mp/articles?bookId=' + encodeURIComponent(mpId) + '&offset=' + offset,
-    jar,
-    {},
-    accountId,
-    epoch,
-  );
+  let data;
+  try {
+    data = await authenticatedJson(
+      BASE + '/web/mp/articles?bookId=' + encodeURIComponent(mpId) + '&offset=' + offset,
+      jar,
+      {},
+      accountId,
+      epoch,
+    );
+  } catch (error) {
+    const code = Number(error && error.wereadCode || 0);
+    if (code !== -2041 || page !== 1 || offset !== 0) throw error;
+
+    // Some WeRead sessions can no longer use the historical article-list
+    // endpoint (-2041), while the dedicated cover endpoint still returns the
+    // latest article. Fall back only on the first page; if cover is also
+    // rejected, propagate that error as a genuine account/security challenge.
+    loginDiagnostic('article_list_fallback', {
+      reason: 'webauth_mp_articles_-2041',
+      endpoint: '/api/mp/cover',
+      accountIdPresent: Boolean(accountId),
+    });
+    data = await authenticatedJson(
+      BASE + '/api/mp/cover?bookId=' + encodeURIComponent(mpId),
+      jar,
+      {},
+      accountId,
+      epoch,
+    );
+    const reviewId = String(data.reviewId || '').trim();
+    if (!reviewId) {
+      const empty = new Error('微信读书备用接口没有返回最新文章；该公众号可能尚无可读取的文章。');
+      empty.status = 404;
+      throw empty;
+    }
+    const prefix = mpId + '_';
+    const token = (reviewId.startsWith(prefix) ? reviewId.slice(prefix.length) : reviewId.split('_').slice(-1)[0]).replace(/~/g, '_');
+    const publishTime = Number(data.updateTime || data.time || data.publishTime || 0);
+    const articles = [{
+      id: token,
+      title: String(data.title || ''),
+      picUrl: String(data.pic || data.cover || ''),
+      publishTime: publishTime > 1e12 ? Math.floor(publishTime / 1000) : publishTime,
+      reviewId,
+      digest: String(data.digest || ''),
+      latestOnly: true,
+    }];
+    if (accountEpoch(accountId) !== epoch) throw accountSessionChangedError();
+    rememberAccountCookie(accountId, jar, epoch);
+    loginDiagnostic('article_list_fallback_result', {
+      result: 'ok',
+      articleCount: 1,
+      latestOnly: true,
+    });
+    return { data: articles, cookie: cookieString(jar) };
+  }
+
   const articles = [];
   for (const group of (data.reviews || [])) {
     for (const sub of (group.subReviews || [])) {

@@ -208,6 +208,7 @@ export class TrpcService {
             title: string;
             picUrl: string;
             publishTime: number;
+            latestOnly?: boolean;
           }[]
         >(`/api/v2/platform/mps/${mpId}/articles`, {
           headers: {
@@ -279,8 +280,12 @@ export class TrpcService {
       );
     }
 
+    // The WeRead cover endpoint is a supported fallback when the legacy
+    // paginated endpoint returns -2041. It exposes only the newest article,
+    // so do not launch an impossible history crawl for this feed.
+    const latestOnly = articles.some((article: any) => article.latestOnly === true);
     // 如果文章数量小于 defaultCount，则认为没有更多历史文章
-    const hasHistory = articles.length < defaultCount ? 0 : 1;
+    const hasHistory = latestOnly ? 0 : articles.length < defaultCount ? 0 : 1;
 
     await this.prismaService.feed.update({
       where: { id: mpId },
