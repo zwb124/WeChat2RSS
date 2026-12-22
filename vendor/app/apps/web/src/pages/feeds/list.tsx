@@ -58,7 +58,14 @@ const ArticleList: FC = () => {
       </div>
 
       <div className="w2r-article-items">
-        {items.map((item) => (
+        {items.map((item) => {
+          const publishTimestamp = Number(item.publishTime);
+          const hasValidPublishTime =
+            Number.isFinite(publishTimestamp) &&
+            publishTimestamp > 0 &&
+            publishTimestamp <= 8.64e12;
+
+          return (
           <article className="w2r-article-row" key={item.id}>
             <div className="w2r-article-marker" aria-hidden="true">
               <span />
@@ -75,13 +82,13 @@ const ArticleList: FC = () => {
               <div className="w2r-article-meta">
                 <time
                   dateTime={
-                    Number.isFinite(Number(item.publishTime)) && Number(item.publishTime) > 0
-                      ? new Date(Number(item.publishTime) * 1000).toISOString()
+                    hasValidPublishTime
+                      ? new Date(publishTimestamp * 1000).toISOString()
                       : undefined
                   }
                 >
-                  {Number.isFinite(Number(item.publishTime)) && Number(item.publishTime) > 0
-                    ? dayjs(Number(item.publishTime) * 1e3).format('YYYY年MM月DD日 HH:mm')
+                  {hasValidPublishTime
+                    ? dayjs(publishTimestamp * 1e3).format('YYYY年MM月DD日 HH:mm')
                     : '发布时间未知'}
                 </time>
                 <span>微信公众号文章</span>
@@ -97,7 +104,8 @@ const ArticleList: FC = () => {
               ↗
             </a>
           </article>
-        ))}
+          );
+        })}
       </div>
 
       <div className="w2r-article-pagination">

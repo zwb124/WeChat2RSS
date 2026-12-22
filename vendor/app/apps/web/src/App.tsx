@@ -12,11 +12,11 @@ function App() {
       <ThemeProvider>
         <TrpcProvider>
           <Routes>
+            <Route path="/login" element={<Login />} />
             <Route path="/" element={<BaseLayout />}>
               <Route index element={<Feeds />} />
-              <Route path="/feeds/:id?" element={<Feeds />} />
-              <Route path="/accounts" element={<Accounts />} />
-              <Route path="/login" element={<Login />} />
+              <Route path="feeds/:id?" element={<Feeds />} />
+              <Route path="accounts" element={<Accounts />} />
             </Route>
           </Routes>
         </TrpcProvider>

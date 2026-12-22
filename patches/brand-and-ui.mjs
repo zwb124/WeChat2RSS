@@ -181,7 +181,6 @@ button, input, textarea { font: inherit; }
 .w2r-accounts-page { padding:22px; min-height:420px; }
 .w2r-accounts-page .w2r-page-header { margin:0 0 20px !important; padding-bottom:18px; border-bottom:1px solid #edf0f5; align-items:center; }
 .w2r-login-page { max-width:440px; margin:7vh auto; padding:30px; }
-.w2r-login-page:before { content:"WeChat2RSS"; display:block; color:#172033; font-size:22px; font-weight:750; margin-bottom:22px; }
 .w2r-page-content .text-medium { color:#172033; }
 .w2r-page-content [data-slot="base"] { border-color:#e8ecf3; }
 .w2r-page-content table { border-collapse:separate; border-spacing:0 5px; }
