@@ -91,7 +91,9 @@ export class TrpcService {
         const requestHeaders = error.config?.headers as any;
         const id = requestHeaders?.get?.('xid') ?? requestHeaders?.xid;
         const requestToken = getRequestAccountToken(requestHeaders);
-        const today = this.getTodayDate();
+        const status = Number(error.response?.status || 0);
+        const responseData = error.response?.data || {};
+        const wereadCode = Number(responseData.wereadCode ?? responseData.errorCode ?? responseData.code ?? 0);
 
         if (errMsg.includes('WeReadError401')) {
           // A delayed 401 from an old session must not invalidate a new QR login.
@@ -108,23 +110,23 @@ export class TrpcService {
           } else {
             this.logger.error('收到无法确认所属会话的登录失效响应，未修改账号状态');
           }
-        } else if (errMsg.includes('WeReadError429')) {
-          // Do not let a stale session's rate-limit response block a fresh login.
-          const currentAccount = id && requestToken
-            ? await this.prismaService.account.findFirst({
-                where: { id: String(id), token: requestToken },
-                select: { id: true },
-              })
-            : null;
-          if (currentAccount) {
-            const blockedAccounts = blockedAccountsMap.get(today) || [];
-            if (!blockedAccounts.includes(String(id))) {
-              blockedAccounts.push(String(id));
-            }
-            blockedAccountsMap.set(today, blockedAccounts);
-            this.logger.error(`账号（${id}）请求频繁，已加入当日限制列表`);
+        } else if (
+          status === 403 ||
+          status === 429 ||
+          wereadCode === -2041 ||
+          errMsg.includes('WeReadError403') ||
+          errMsg.includes('WeReadError429') ||
+          errMsg.includes('安全验证')
+        ) {
+          if (id && requestToken) {
+            const reason = wereadCode === -2041 || errMsg.includes('安全验证')
+              ? '安全验证'
+              : status === 403 || errMsg.includes('WeReadError403')
+                ? 'HTTP 403'
+                : 'HTTP 429 / 请求频率限制';
+            await this.blockAccountForToday(String(id), requestToken, reason);
           } else {
-            this.logger.log(`忽略账号（${id || '未知'}）旧会话返回的限流响应`);
+            this.logger.error('收到无法确认所属账号的 403/429/安全验证响应，停止重试');
           }
         } else if (errMsg.includes('WeReadError400')) {
           this.logger.error(`账号（${id || '未知'}）处理请求参数出错`);
@@ -166,6 +168,24 @@ export class TrpcService {
 
   private getTodayDate() {
     return dayjs.tz(new Date(), 'Asia/Shanghai').format('YYYY-MM-DD');
+  }
+
+  private async blockAccountForToday(accountId: string, requestToken: string, reason: string) {
+    // Ignore a delayed response from an account session that has since been replaced.
+    const currentAccount = await this.prismaService.account.findFirst({
+      where: { id: accountId, token: requestToken },
+      select: { id: true },
+    });
+    if (!currentAccount) {
+      this.logger.log(`忽略账号（${accountId}）旧会话返回的限制响应`);
+      return;
+    }
+
+    const today = this.getTodayDate();
+    const blockedAccounts = blockedAccountsMap.get(today) || [];
+    if (!blockedAccounts.includes(accountId)) blockedAccounts.push(accountId);
+    blockedAccountsMap.set(today, blockedAccounts);
+    this.logger.error(`账号（${accountId}）触发${reason}，已停止该账号今天的后续请求`);
   }
 
   getBlockedAccountIds() {
@@ -229,10 +249,27 @@ export class TrpcService {
       return res;
     } catch (err) {
       const status = Number((err as any)?.response?.status || (err as any)?.status || 0);
-      const code = Number((err as any)?.response?.data?.wereadCode || (err as any)?.wereadCode || 0);
-      // -2041 means WeRead requires a security verification step. Retrying
-      // the same session cannot complete that challenge and may obscure it.
-      if (status === 403 || code === -2041) throw err;
+      const responseData = (err as any)?.response?.data || {};
+      const code = Number(responseData.wereadCode ?? responseData.errorCode ?? responseData.code ?? (err as any)?.wereadCode ?? 0);
+      const message = String(responseData.message || (err as any)?.message || '');
+      const securityOrRateLimit =
+        status === 403 ||
+        status === 429 ||
+        code === -2041 ||
+        message.includes('WeReadError403') ||
+        message.includes('WeReadError429') ||
+        message.includes('安全验证');
+      if (securityOrRateLimit) {
+        const reason = code === -2041 || message.includes('安全验证')
+          ? '安全验证'
+          : status === 403 || message.includes('WeReadError403')
+            ? 'HTTP 403'
+            : 'HTTP 429 / 请求频率限制';
+        await this.blockAccountForToday(account.id, account.token, reason);
+        // Do not retry this account or rotate into another account for the same
+        // blocked operation; the next scheduled cycle can try an eligible account.
+        throw err;
+      }
       this.logger.error(`retry(${4 - retryCount}) getMpArticles  error: `, err);
       if (retryCount > 0) {
         return this.getMpArticles(mpId, page, retryCount - 1);
@@ -386,7 +423,9 @@ export class TrpcService {
 
         page++;
         await new Promise((resolve) =>
-          setTimeout(resolve, this.updateDelayTime * 1e3),
+          // Manual history backfill is intentionally slow: at least five
+          // minutes between pages to avoid bursty WeRead traffic.
+          setTimeout(resolve, 5 * 60 * 1e3),
         );
       }
     } catch (error) {
