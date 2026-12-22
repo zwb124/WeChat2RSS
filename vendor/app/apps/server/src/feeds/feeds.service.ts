@@ -100,13 +100,44 @@ export class FeedsService {
     }
   }
 
+  private normalizeArticleImages($: ReturnType<typeof load>) {
+    $('img').each((_, element) => {
+      const image = $(element);
+      const source =
+        image.attr('data-src') ||
+        image.attr('data-original') ||
+        image.attr('data-lazy-src') ||
+        image.attr('data-actualsrc') ||
+        image.attr('src') ||
+        '';
+
+      if (source) {
+        image.attr('src', source.startsWith('//') ? 'https:' + source : source);
+      }
+
+      // RSS readers do not execute the WeChat lazy-loading script. Promote
+      // WeChat's deferred image URL to src and remove competing lazy attributes.
+      image.removeAttr('data-src');
+      image.removeAttr('data-original');
+      image.removeAttr('data-lazy-src');
+      image.removeAttr('data-actualsrc');
+      image.removeAttr('data-w');
+      image.removeAttr('data-type');
+    });
+  }
+
   async cleanHtml(source: string) {
     const $ = load(source, { decodeEntities: false });
+    this.normalizeArticleImages($);
 
-    const dirtyHtml = $.html($('.rich_media_content'));
+    // WeChat has used both #js_content and .rich_media_content. Fall back to
+    // the body so a markup change does not silently produce an empty article.
+    let article = $('#js_content').first();
+    if (!article.length) article = $('.rich_media_content').first();
+    if (!article.length) article = $('body').first();
 
+    const dirtyHtml = article.length ? $.html(article) : '';
     const html = dirtyHtml
-      .replace(/data-src=/g, 'src=')
       .replace(/opacity: 0( !important)?;/g, '')
       .replace(/visibility: hidden;/g, '');
 
@@ -114,12 +145,10 @@ export class FeedsService {
       '<style> .rich_media_content {overflow: hidden;color: #222;font-size: 17px;word-wrap: break-word;-webkit-hyphens: auto;-ms-hyphens: auto;hyphens: auto;text-align: justify;position: relative;z-index: 0;}.rich_media_content {font-size: 18px;}</style>' +
       html;
 
-    const result = minify(content, {
+    return minify(content, {
       removeAttributeQuotes: true,
       collapseWhitespace: true,
     });
-
-    return result;
   }
 
   async getHtmlByUrl(url: string) {
@@ -127,11 +156,12 @@ export class FeedsService {
     if (
       this.configService.get<ConfigurationType['feed']>('feed')!.enableCleanHtml
     ) {
-      const result = await this.cleanHtml(html);
-      return result;
+      return this.cleanHtml(html);
     }
 
-    return html;
+    const $ = load(html, { decodeEntities: false });
+    this.normalizeArticleImages($);
+    return $.html();
   }
 
   async tryGetContent(id: string) {
@@ -213,6 +243,19 @@ export class FeedsService {
       let content = '';
       if (enableFullText) {
         content = await this.tryGetContent(id);
+      }
+
+      // Many RSS clients ignore the RSS enclosure/image metadata. Include the
+      // article cover in the HTML body as well, unless the full text already
+      // contains that image.
+      const coverUrl = String(picUrl || '').trim();
+      if (coverUrl && !/<img\b[^>]*\bsrc\s*=/i.test(content)) {
+        const safeCoverUrl = coverUrl
+          .replace(/&/g, '&amp;')
+          .replace(/"/g, '&quot;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;');
+        content = `<p><img src="${safeCoverUrl}" alt="" /></p>` + content;
       }
 
       feed.addItem({
