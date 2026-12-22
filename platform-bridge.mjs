@@ -413,7 +413,7 @@ async function getMpInfo(articleUrl, cookie, accountId) {
 }
 async function getArticles(mpId, page, cookie, accountId) {
   const epoch = accountEpoch(accountId);
-  const refreshed = await refreshAccountCookie(cookie, accountId);
+  const refreshed = await refreshAccountCookie(cookie, accountId, epoch);
   if (accountEpoch(accountId) !== epoch) throw accountSessionChangedError();
   const jar = jarFromString(refreshed);
   const offset = Math.max(0, (page - 1) * 20);
