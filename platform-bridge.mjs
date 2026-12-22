@@ -10,6 +10,33 @@ const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (
 const loginSessions = new Map();
 const renewTimes = new Map();
 const accountLocks = new Map();
+// Cache renewal results against the exact cookie they replaced. This prevents
+// a re-login for the same account ID from being shadowed by an older session.
+const accountCookies = new Map();
+const accountEpochs = new Map();
+
+function accountEpoch(accountId) {
+  return accountEpochs.get(accountId) || 0;
+}
+function invalidateAccountSession(accountId) {
+  accountEpochs.set(accountId, accountEpoch(accountId) + 1);
+  renewTimes.delete(accountId);
+  accountCookies.delete(accountId);
+}
+function pruneExpiredState() {
+  const now = Date.now();
+  for (const [sessionId, session] of loginSessions) {
+    if (now - session.createdAt > 10 * 60 * 1000) loginSessions.delete(sessionId);
+  }
+  for (const [accountId, renewedAt] of renewTimes) {
+    if (now - renewedAt > 2 * 60 * 60 * 1000) {
+      renewTimes.delete(accountId);
+      accountCookies.delete(accountId);
+    }
+  }
+}
+const statePruneTimer = setInterval(pruneExpiredState, 5 * 60 * 1000);
+statePruneTimer.unref?.();
 
 function headers(cookie) {
   return {
@@ -46,15 +73,58 @@ function setCookiesFromResponse(jar, response) {
 async function request(url, options, jar, timeoutMs) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs || 25000);
+  let target = new URL(url);
+  let method = String((options || {}).method || 'GET').toUpperCase();
+  let body = (options || {}).body;
+
   try {
-    const response = await fetch(url, {
-      ...(options || {}),
-      headers: { ...headers(jar ? cookieString(jar) : ''), ...((options || {}).headers || {}) },
-      signal: controller.signal,
-      redirect: 'follow',
-    });
-    if (jar) setCookiesFromResponse(jar, response);
-    return response;
+    // WeRead may redirect its web endpoints, but account cookies must never be
+    // forwarded to another origin. Capture Set-Cookie on every hop.
+    for (let redirects = 0; redirects <= 5; redirects += 1) {
+      const response = await fetch(target, {
+        ...(options || {}),
+        method,
+        body,
+        headers: {
+          ...headers(jar ? cookieString(jar) : ''),
+          ...((options || {}).headers || {}),
+        },
+        signal: controller.signal,
+        redirect: 'manual',
+      });
+
+      if (jar) setCookiesFromResponse(jar, response);
+
+      const isRedirect = [301, 302, 303, 307, 308].includes(response.status);
+      const location = response.headers.get('location');
+      if (!isRedirect || !location) return response;
+
+      if (redirects === 5) {
+        const error = new Error('微信读书接口重定向次数过多');
+        error.status = 502;
+        throw error;
+      }
+
+      const nextTarget = new URL(location, target);
+      if (nextTarget.protocol !== 'https:' || nextTarget.origin !== BASE) {
+        const error = new Error('微信读书接口跳转到了不受支持的域名，已阻止转发登录凭证');
+        error.status = 502;
+        throw error;
+      }
+
+      if (
+        response.status === 303 ||
+        ((response.status === 301 || response.status === 302) && method !== 'GET' && method !== 'HEAD')
+      ) {
+        method = 'GET';
+        body = undefined;
+      }
+      target = nextTarget;
+    }
+
+    const error = new Error('微信读书接口重定向次数过多');
+    error.status = 502;
+    throw error;
   } finally {
     clearTimeout(timer);
   }
@@ -90,25 +160,143 @@ async function renewJar(jar) {
 async function verifyJar(jar) {
   const response = await request(BASE + '/web/shelf/sync?userVid=&synckey=0', {}, jar);
   const data = await jsonResponse(response);
-  return !!data && typeof data === 'object';
+
+  // An empty shelf is valid, but a successful JSON response without the
+  // documented books array is not sufficient proof of an authenticated session.
+  if (!data || typeof data !== 'object' || !Array.isArray(data.books)) {
+    const error = new Error('微信读书登录状态校验失败：书架接口未返回有效数据，请重新扫码登录');
+    error.status = 502;
+    throw error;
+  }
+
+  return true;
 }
-async function refreshAccountCookie(cookie, accountId) {
-  const now = Date.now();
-  if (now - (renewTimes.get(accountId) || 0) < 35 * 60 * 1000) return cookie;
-  if (accountLocks.has(accountId)) return accountLocks.get(accountId);
-  const task = (async () => {
-    const jar = jarFromString(cookie);
-    if (!jar.has('wr_vid') || !jar.has('wr_rt')) {
-      const error = new Error('账号 Cookie 缺少 wr_vid 或 wr_rt，无法自动续期，请重新扫码登录'); error.status = 401; throw error;
-    }
-    await renewJar(jar);
-    await verifyJar(jar);
+async function authenticatedJson(url, jar, options, accountId, expectedEpoch = accountEpoch(accountId)) {
+  let response = await request(url, options || {}, jar);
+  try {
+    return await jsonResponse(response);
+  } catch (error) {
+    const code = Number(error && error.wereadCode || 0);
+    const status = Number(error && error.status || 0);
+    const expired = status === 401 || [401, -2012, -2010, -2041].includes(code);
+    if (!expired) throw error;
+    if (accountEpoch(accountId) !== expectedEpoch) throw accountSessionChangedError();
+
+    // A cached renewal timestamp must not prevent recovery after the API
+    // explicitly rejects the current session. Serialize forced renewals per
+    // account and reuse the resulting cookie for concurrent stale requests.
+    await forceRefreshAccountCookie(jar, accountId, expectedEpoch);
+    if (accountEpoch(accountId) !== expectedEpoch) throw accountSessionChangedError();
+
+    response = await request(url, options || {}, jar);
+    return jsonResponse(response);
+  }
+}
+function replaceJar(target, cookie) {
+  target.clear();
+  for (const [key, value] of jarFromString(cookie)) target.set(key, value);
+}
+function rememberAccountCookie(accountId, jar, epoch) {
+  if (accountEpoch(accountId) !== epoch) return;
+  const cookie = cookieString(jar);
+  if (!cookie) return;
+  renewTimes.set(accountId, Date.now());
+  accountCookies.set(accountId, { sourceCookie: cookie, cookie, epoch });
+}
+function accountSessionChangedError() {
+  const error = new Error('账号登录凭证已更新，请重新发起本次请求');
+  error.status = 401;
+  return error;
+}
+async function runAccountRenewal(jar, accountId, sourceCookie, epoch = accountEpoch(accountId)) {
+  if (!jar.has('wr_vid') || !jar.has('wr_rt')) {
+    const error = new Error('账号 Cookie 缺少 wr_vid 或 wr_rt，无法自动续期，请重新扫码登录'); error.status = 401; throw error;
+  }
+  await renewJar(jar);
+  await verifyJar(jar);
+  const cookie = cookieString(jar);
+  // An account may be deleted or re-authenticated while renewal is in flight.
+  // Never let that old operation repopulate the invalidated session cache.
+  if (accountEpoch(accountId) === epoch) {
     renewTimes.set(accountId, Date.now());
-    return cookieString(jar);
-  })();
-  accountLocks.set(accountId, task);
-  try { return await task; }
-  finally { accountLocks.delete(accountId); }
+    accountCookies.set(accountId, { sourceCookie, cookie, epoch });
+  }
+  return cookie;
+}
+async function forceRefreshAccountCookie(jar, accountId, expectedEpoch = accountEpoch(accountId)) {
+  const incomingCookie = cookieString(jar);
+  const epoch = expectedEpoch;
+  if (accountEpoch(accountId) !== epoch) throw accountSessionChangedError();
+  const cached = accountCookies.get(accountId);
+
+  // Reuse a completed renewal only within the same account-session epoch.
+  if (cached && cached.epoch === epoch && cached.sourceCookie === incomingCookie && cached.cookie !== incomingCookie) {
+    replaceJar(jar, cached.cookie);
+    return cached.cookie;
+  }
+
+  // Share only a renewal started for this exact cookie and session epoch.
+  const existingLock = accountLocks.get(accountId);
+  if (existingLock && existingLock.epoch === epoch && existingLock.sourceCookie === incomingCookie) {
+    const renewed = await existingLock.promise;
+    if (accountEpoch(accountId) !== epoch) throw accountSessionChangedError();
+    replaceJar(jar, renewed);
+    return renewed;
+  }
+
+  const renewalJar = jarFromString(incomingCookie);
+  const lock = {
+    sourceCookie: incomingCookie,
+    epoch,
+    promise: runAccountRenewal(renewalJar, accountId, incomingCookie, epoch),
+  };
+  accountLocks.set(accountId, lock);
+  try {
+    const cookie = await lock.promise;
+    if (accountEpoch(accountId) !== epoch) throw accountSessionChangedError();
+    replaceJar(jar, cookie);
+    return cookie;
+  } finally {
+    if (accountLocks.get(accountId) === lock) accountLocks.delete(accountId);
+  }
+}
+async function refreshAccountCookie(cookie, accountId, expectedEpoch = accountEpoch(accountId)) {
+  const epoch = expectedEpoch;
+  if (accountEpoch(accountId) !== epoch) throw accountSessionChangedError();
+  const cached = accountCookies.get(accountId);
+  if (cached && cached.epoch === epoch && cached.sourceCookie === cookie && cached.cookie !== cookie) {
+    cookie = cached.cookie;
+  }
+
+  const now = Date.now();
+  if (
+    cached &&
+    cached.epoch === epoch &&
+    cached.cookie === cookie &&
+    now - (renewTimes.get(accountId) || 0) < 35 * 60 * 1000
+  ) {
+    return cookie;
+  }
+
+  const existingLock = accountLocks.get(accountId);
+  if (existingLock && existingLock.epoch === epoch && existingLock.sourceCookie === cookie) {
+    const renewed = await existingLock.promise;
+    if (accountEpoch(accountId) !== epoch) throw accountSessionChangedError();
+    return renewed;
+  }
+
+  const jar = jarFromString(cookie);
+  const lock = {
+    sourceCookie: cookie,
+    epoch,
+    promise: runAccountRenewal(jar, accountId, cookie, epoch),
+  };
+  accountLocks.set(accountId, lock);
+  try {
+    const renewed = await lock.promise;
+    if (accountEpoch(accountId) !== epoch) throw accountSessionChangedError();
+    return renewed;
+  } finally { if (accountLocks.get(accountId) === lock) accountLocks.delete(accountId); }
 }
 function meta(html, wanted) {
   const tags = html.match(/<meta\b[^>]*>/gi) || [];
@@ -133,44 +321,109 @@ function decodeBiz(value) {
 async function getMpInfo(articleUrl, cookie, accountId) {
   let parsedUrl;
   try { parsedUrl = new URL(articleUrl); } catch { throw new Error('公众号文章链接格式不正确'); }
-  if (parsedUrl.protocol !== 'https:' || parsedUrl.hostname !== 'mp.weixin.qq.com' || !parsedUrl.pathname.startsWith('/s')) {
+  if (
+    parsedUrl.protocol !== 'https:' ||
+    parsedUrl.hostname !== 'mp.weixin.qq.com' ||
+    !/^\/s(?:\/|$)/.test(parsedUrl.pathname)
+  ) {
     throw new Error('只支持 https://mp.weixin.qq.com/s/... 格式的公众号文章链接');
   }
-  const page = await fetch(parsedUrl, { headers: { 'User-Agent': UA }, redirect: 'follow' });
-  const finalUrl = new URL(page.url || parsedUrl.href);
-  if (finalUrl.protocol !== 'https:' || finalUrl.hostname !== 'mp.weixin.qq.com') {
-    throw new Error('公众号文章链接跳转到了不受支持的域名');
+
+  // Bound article-page retrieval independently. The server-side tRPC client
+  // allows 120 seconds for the full bridge operation. Follow only same-host HTTPS redirects:
+  // article URLs are user supplied and must not become an SSRF primitive.
+  const pageController = new AbortController();
+  const pageTimer = setTimeout(() => pageController.abort(), 12000);
+  let page;
+  let pageUrl = parsedUrl;
+  let html = '';
+  try {
+    for (let redirects = 0; redirects <= 5; redirects += 1) {
+      page = await fetch(pageUrl, {
+        headers: { 'User-Agent': UA },
+        redirect: 'manual',
+        signal: pageController.signal,
+      });
+
+      if (page.status >= 300 && page.status < 400) {
+        const location = page.headers.get('location');
+        if (!location) throw new Error('公众号文章跳转缺少目标地址');
+        const nextUrl = new URL(location, pageUrl);
+        if (
+          nextUrl.protocol !== 'https:' ||
+          nextUrl.hostname !== 'mp.weixin.qq.com'
+        ) {
+          throw new Error('公众号文章链接跳转到了不受支持的域名');
+        }
+        pageUrl = nextUrl;
+        continue;
+      }
+
+      html = await page.text();
+      break;
+    }
+  } catch (error) {
+    if (error && error.name === 'AbortError') {
+      throw new Error('读取公众号文章超时，请稍后重试');
+    }
+    throw error;
+  } finally {
+    clearTimeout(pageTimer);
+  }
+
+  if (!page || (page.status >= 300 && page.status < 400)) {
+    throw new Error('公众号文章跳转次数过多');
   }
   if (!page.ok) throw new Error('无法读取公众号文章链接（HTTP ' + page.status + '）');
-  const html = await page.text();
   let biz = '';
   try { biz = new URL(page.url || articleUrl).searchParams.get('__biz') || ''; } catch {}
   if (!biz) biz = (html.match(/__biz=([A-Za-z0-9+/_=-]+)/) || [])[1] || '';
   const directId = (html.match(/MP_WXS_\d+/) || [])[0] || '';
-  const numericId = directId ? directId.slice(8) : decodeBiz(biz);
+  const numericId = directId ? directId.slice('MP_WXS_'.length) : decodeBiz(biz);
   if (!numericId) throw new Error('无法从文章链接解析公众号标识，请确认这是 mp.weixin.qq.com 的公众号文章链接');
   const mpId = 'MP_WXS_' + numericId;
-  const refreshed = await refreshAccountCookie(cookie, accountId);
-  const infoResponse = await request(BASE + '/web/book/info?bookId=' + encodeURIComponent(mpId), {}, jarFromString(refreshed));
-  const info = await jsonResponse(infoResponse).catch((error) => {
-    if (Number(error.status) === 401 || Number(error.status) === 429) throw error;
+  const epoch = accountEpoch(accountId);
+  const refreshed = await refreshAccountCookie(cookie, accountId, epoch);
+  if (accountEpoch(accountId) !== epoch) throw accountSessionChangedError();
+  const jar = jarFromString(refreshed);
+  const info = await authenticatedJson(
+    BASE + '/web/book/info?bookId=' + encodeURIComponent(mpId),
+    jar,
+    {},
+    accountId,
+    epoch,
+  ).catch((error) => {
+    const status = Number(error && error.status || 0);
+    const code = Number(error && error.wereadCode || 0);
+    if (status === 401 || status === 429 || [401, 429, -2012, -2010, -2041].includes(code)) {
+      throw error;
+    }
     return {};
   });
   const book = info.bookInfo || info.book || info;
   const name = book.title || book.name || meta(html, 'og:site_name') || meta(html, 'author') || '微信公众号';
   const cover = book.cover || book.coverUrl || meta(html, 'og:image');
   const intro = book.intro || book.description || meta(html, 'og:description') || '';
+  if (accountEpoch(accountId) !== epoch) throw accountSessionChangedError();
+  rememberAccountCookie(accountId, jar, epoch);
   return {
     data: [{ id: mpId, cover, name, intro, updateTime: Math.floor(Date.now() / 1000) }],
-    cookie: refreshed,
+    cookie: cookieString(jar),
   };
 }
 async function getArticles(mpId, page, cookie, accountId) {
-  const refreshed = await refreshAccountCookie(cookie, accountId);
+  const epoch = accountEpoch(accountId);
+  const refreshed = await refreshAccountCookie(cookie, accountId, epoch);
+  if (accountEpoch(accountId) !== epoch) throw accountSessionChangedError();
   const jar = jarFromString(refreshed);
   const offset = Math.max(0, (page - 1) * 20);
-  const response = await request(BASE + '/web/mp/articles?bookId=' + encodeURIComponent(mpId) + '&offset=' + offset, {}, jar);
-  const data = await jsonResponse(response);
+  const data = await authenticatedJson(
+    BASE + '/web/mp/articles?bookId=' + encodeURIComponent(mpId) + '&offset=' + offset,
+    jar,
+    {},
+    accountId,
+    epoch,
+  );
   const articles = [];
   for (const group of (data.reviews || [])) {
     for (const sub of (group.subReviews || [])) {
@@ -189,9 +442,20 @@ async function getArticles(mpId, page, cookie, accountId) {
       });
     }
   }
+  if (accountEpoch(accountId) !== epoch) throw accountSessionChangedError();
+  rememberAccountCookie(accountId, jar, epoch);
   return { data: articles, cookie: cookieString(jar) };
 }
 async function createLogin() {
+  // QR polling stops when the user closes the dialog or the UI countdown ends.
+  // Reclaim abandoned sessions when a new login flow is started.
+  const now = Date.now();
+  for (const [sessionId, session] of loginSessions) {
+    if (now - session.createdAt > 10 * 60 * 1000) {
+      loginSessions.delete(sessionId);
+    }
+  }
+
   const jar = new Map();
   const response = await request(BASE + '/api/auth/getLoginUid', {}, jar);
   const data = await jsonResponse(response);
@@ -267,6 +531,15 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://' + (req.headers.host || 'localhost'));
   try {
     if (req.method === 'GET' && url.pathname === '/health') return send(res, 200, { ok: true });
+    if (req.method === 'POST' && url.pathname === '/api/v2/internal/accounts/invalidate') {
+      const remoteAddress = String(req.socket.remoteAddress || '');
+      const isLoopback = remoteAddress === '127.0.0.1' || remoteAddress === '::1' || remoteAddress === '::ffff:127.0.0.1';
+      if (!isLoopback) return send(res, 403, { message: '仅允许本机调用' });
+      const id = String(req.headers.xid || '').trim();
+      if (!id) return send(res, 400, { message: '缺少账号 ID' });
+      invalidateAccountSession(id);
+      return send(res, 200, { ok: true });
+    }
     if (req.method === 'GET' && url.pathname === '/api/v2/login/platform') {
       return send(res, 200, await createLogin());
     }

@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" href="/favicon.ico" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#101a2d" />
+    <title>WeChat2RSS · 微信公众号订阅</title>
+    <meta name="description" content="自托管微信公众号 RSS 订阅服务" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script>
+      window.__WECHAT2RSS_SERVER_ORIGIN_URL__ = '{{ wechat2rssServerOriginUrl }}';
+      window.__WECHAT2RSS_ENABLED_AUTH_CODE__ = '{{ enabledAuthCode }}';
+    </script>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
