@@ -239,6 +239,8 @@ async function refreshAccountCookie(cookie, accountId, expectedEpoch = accountEp
       jar,
       15000,
     );
+    // The homepage body is not needed; release it promptly after reading headers.
+    await response.body?.cancel().catch(() => {});
     const refreshedCookie = cookieString(jar) || currentCookie;
     const changedNames = Array.from(new Set([...before.keys(), ...jar.keys()]))
       .filter((name) => before.get(name) !== jar.get(name))
