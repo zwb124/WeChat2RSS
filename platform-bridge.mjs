@@ -189,11 +189,17 @@ function rememberAccountCookie(accountId, jar, epoch) {
   if (accountEpoch(accountId) !== epoch) return;
   const cookie = cookieString(jar);
   if (!cookie) return;
+  const previous = accountCookies.get(accountId);
   accountCookies.set(accountId, {
     sourceCookie: cookie,
     cookie,
     epoch,
     updatedAt: Date.now(),
+    // Successful API calls may rotate cookies too. Preserve the separate
+    // homepage keep-alive clock so frequent feed requests do not suppress it.
+    lastRefreshAttemptAt: previous && previous.epoch === epoch
+      ? previous.lastRefreshAttemptAt || 0
+      : 0,
   });
 }
 function cookieForAccount(cookie, accountId, epoch = accountEpoch(accountId)) {
@@ -205,11 +211,74 @@ function cookieForAccount(cookie, accountId, epoch = accountEpoch(accountId)) {
   return cookie;
 }
 async function refreshAccountCookie(cookie, accountId, expectedEpoch = accountEpoch(accountId)) {
-  // The Web QR-login flow already issues the session cookies. The reference
-  // implementation uses them directly and does not call /web/login/renewal.
-  // Do not proactively renew: WeRead currently rejects that endpoint for
-  // freshly-created QR sessions with business code -12013.
-  return cookieForAccount(cookie, accountId, expectedEpoch);
+  if (accountEpoch(accountId) !== expectedEpoch) throw accountSessionChangedError();
+
+  const currentCookie = cookieForAccount(cookie, accountId, expectedEpoch);
+  const previous = accountCookies.get(accountId);
+  const lastAttempt = previous && previous.epoch === expectedEpoch
+    ? Number(previous.lastRefreshAttemptAt || 0)
+    : 0;
+  const now = Date.now();
+
+  // WeRead's web homepage has historically renewed wr_skey through Set-Cookie.
+  // Refresh at most every 45 minutes; never call the undocumented renewal CGI.
+  if (lastAttempt && now - lastAttempt < 45 * 60 * 1000) return currentCookie;
+
+  const jar = jarFromString(currentCookie);
+  const before = new Map(jar);
+  try {
+    const response = await request(
+      BASE + '/',
+      {
+        headers: {
+          Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          'Cache-Control': 'no-cache',
+          Pragma: 'no-cache',
+        },
+      },
+      jar,
+      15000,
+    );
+    // The homepage body is not needed; release it promptly after reading headers.
+    await response.body?.cancel().catch(() => {});
+    const refreshedCookie = cookieString(jar) || currentCookie;
+    const changedNames = Array.from(new Set([...before.keys(), ...jar.keys()]))
+      .filter((name) => before.get(name) !== jar.get(name))
+      .sort();
+
+    if (!response.ok) {
+      console.warn('[WeChat2RSS] session keep-alive returned HTTP ' + response.status +
+        '; retaining current cookie and continuing with the account API request');
+    } else if (changedNames.length) {
+      console.info('[WeChat2RSS] session keep-alive updated cookie fields ' +
+        JSON.stringify(changedNames));
+    } else {
+      console.info('[WeChat2RSS] session keep-alive completed; WeRead did not rotate cookies');
+    }
+
+    if (accountEpoch(accountId) !== expectedEpoch) throw accountSessionChangedError();
+    accountCookies.set(accountId, {
+      sourceCookie: cookie,
+      cookie: refreshedCookie,
+      epoch: expectedEpoch,
+      updatedAt: now,
+      lastRefreshAttemptAt: now,
+    });
+    return refreshedCookie;
+  } catch (error) {
+    if (error && error.status === 401) throw error;
+    console.warn('[WeChat2RSS] session keep-alive failed; retaining current cookie: ' +
+      String(error && error.message || error));
+    if (accountEpoch(accountId) !== expectedEpoch) throw accountSessionChangedError();
+    accountCookies.set(accountId, {
+      sourceCookie: cookie,
+      cookie: currentCookie,
+      epoch: expectedEpoch,
+      updatedAt: now,
+      lastRefreshAttemptAt: now,
+    });
+    return currentCookie;
+  }
 }
 async function authenticatedJson(url, jar, options, accountId, expectedEpoch = accountEpoch(accountId)) {
   const response = await request(url, options || {}, jar);
