@@ -104,6 +104,7 @@ export class TrpcService {
             });
             if (result.count > 0) {
               this.logger.error(`账号（${id}）登录失效，已禁用`);
+              await this.invalidatePlatformAccountSession(String(id));
             } else {
               this.logger.log(`忽略账号（${id}）旧会话返回的登录失效响应`);
             }
@@ -252,6 +253,17 @@ export class TrpcService {
       const responseData = (err as any)?.response?.data || {};
       const code = Number(responseData.wereadCode ?? responseData.errorCode ?? responseData.code ?? (err as any)?.wereadCode ?? 0);
       const message = String(responseData.message || (err as any)?.message || '');
+      const authenticationExpired =
+        status === 401 ||
+        [401, -2012, -2010, -2013].includes(code) ||
+        message.includes('WeReadError401');
+      if (authenticationExpired) {
+        // A 401 is a terminal result for this account session. The response
+        // interceptor has already invalidated the matching DB session; do not
+        // recursively select another account for the same article request.
+        this.logger.error(`账号（${account.id}）认证失败，本轮采集停止，不再重试或轮换账号`);
+        throw err;
+      }
       const securityOrRateLimit =
         status === 403 ||
         status === 429 ||
