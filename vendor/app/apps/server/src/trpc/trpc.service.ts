@@ -295,34 +295,33 @@ export class TrpcService {
     const articles = await this.getMpArticles(mpId, page);
 
     if (articles.length > 0) {
-      let results;
-      const { type } =
-        this.configService.get<ConfigurationType['database']>('database')!;
-      if (type === 'sqlite') {
-        // sqlite3 不支持 createMany
-        const inserts = articles.map(({ id, picUrl, publishTime, title }) =>
-          this.prismaService.article.upsert({
-            create: { id, mpId, picUrl, publishTime, title },
-            update: {
-              publishTime,
-              title,
-            },
-            where: { id },
-          }),
-        );
-        results = await this.prismaService.$transaction(inserts);
-      } else {
-        results = await (this.prismaService.article as any).createMany({
-          data: articles.map(({ id, picUrl, publishTime, title }) => ({
+      // Upsert on every database provider so existing records with an
+      // unknown publishTime can be repaired by the next successful refresh.
+      const inserts = articles.map(({ id, picUrl, publishTime, title }) => {
+        const normalizedPublishTime =
+          Number.isFinite(Number(publishTime)) && Number(publishTime) > 0
+            ? Math.floor(Number(publishTime))
+            : 0;
+        return this.prismaService.article.upsert({
+          create: {
             id,
             mpId,
-            picUrl,
-            publishTime,
-            title,
-          })),
-          skipDuplicates: true,
+            picUrl: picUrl || '',
+            publishTime: normalizedPublishTime,
+            title: title || '',
+          },
+          update: {
+            title: title || '',
+            picUrl: picUrl || '',
+            // Do not replace a valid stored date with an unknown upstream value.
+            ...(normalizedPublishTime > 0
+              ? { publishTime: normalizedPublishTime }
+              : {}),
+          },
+          where: { id },
         });
-      }
+      });
+      const results = await this.prismaService.$transaction(inserts);
 
       this.logger.debug(
         `refreshMpArticlesAndUpdateFeed create results: ${JSON.stringify(results)}`,
@@ -393,21 +392,33 @@ export class TrpcService {
         },
       });
 
-      // 如果完整同步过历史文章，则直接返回
-      if (feed.hasHistory === 0) {
-        this.logger.log(`getHistoryMpArticles(${mpId}) has no history`);
+      const unknownPublishTimeCount = await this.prismaService.article.count({
+        where: { mpId, publishTime: 0 },
+      });
+
+      // A completed history crawl normally has nothing left to do. If older
+      // records still have unknown dates, revisit pages from the beginning
+      // and repair them using the normalized upstream timestamps.
+      const repairingUnknownPublishTimes = unknownPublishTimeCount > 0;
+      if (feed.hasHistory === 0 && !repairingUnknownPublishTimes) {
+        this.logger.log(`getHistoryMpArticles(${mpId}) has no history or unknown dates`);
         return;
       }
 
       const total = await this.prismaService.article.count({
-        where: {
-          mpId,
-        },
+        where: { mpId },
       });
 
-      // The newest page has already been synced. Start after all complete
-      // pages, including when total is an exact multiple of defaultCount.
-      let page = Math.floor(total / defaultCount) + 1;
+      // Repair mode revisits the newest page first; ordinary history mode
+      // continues after all pages already stored locally.
+      let page = repairingUnknownPublishTimes
+        ? 1
+        : Math.floor(total / defaultCount) + 1;
+      if (repairingUnknownPublishTimes) {
+        this.logger.log(
+          `getHistoryMpArticles(${mpId}) repairing ${unknownPublishTimeCount} articles with unknown publish times`,
+        );
+      }
 
       // 最多尝试一千次
       let i = 1e3;
@@ -424,6 +435,18 @@ export class TrpcService {
             `getHistoryMpArticles(${mpId}) stopped after current page`,
           );
           break;
+        }
+
+        if (repairingUnknownPublishTimes) {
+          const remainingUnknown = await this.prismaService.article.count({
+            where: { mpId, publishTime: 0 },
+          });
+          if (remainingUnknown === 0) {
+            this.logger.log(
+              `getHistoryMpArticles(${mpId}) repaired all article publication times`,
+            );
+            break;
+          }
         }
 
         if (hasHistory < 1) {
