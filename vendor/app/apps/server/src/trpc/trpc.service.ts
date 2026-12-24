@@ -392,21 +392,33 @@ export class TrpcService {
         },
       });
 
-      // 如果完整同步过历史文章，则直接返回
-      if (feed.hasHistory === 0) {
-        this.logger.log(`getHistoryMpArticles(${mpId}) has no history`);
+      const unknownPublishTimeCount = await this.prismaService.article.count({
+        where: { mpId, publishTime: 0 },
+      });
+
+      // A completed history crawl normally has nothing left to do. If older
+      // records still have unknown dates, revisit pages from the beginning
+      // and repair them using the normalized upstream timestamps.
+      const repairingUnknownPublishTimes = unknownPublishTimeCount > 0;
+      if (feed.hasHistory === 0 && !repairingUnknownPublishTimes) {
+        this.logger.log(`getHistoryMpArticles(${mpId}) has no history or unknown dates`);
         return;
       }
 
       const total = await this.prismaService.article.count({
-        where: {
-          mpId,
-        },
+        where: { mpId },
       });
 
-      // The newest page has already been synced. Start after all complete
-      // pages, including when total is an exact multiple of defaultCount.
-      let page = Math.floor(total / defaultCount) + 1;
+      // Repair mode revisits the newest page first; ordinary history mode
+      // continues after all pages already stored locally.
+      let page = repairingUnknownPublishTimes
+        ? 1
+        : Math.floor(total / defaultCount) + 1;
+      if (repairingUnknownPublishTimes) {
+        this.logger.log(
+          `getHistoryMpArticles(${mpId}) repairing ${unknownPublishTimeCount} articles with unknown publish times`,
+        );
+      }
 
       // 最多尝试一千次
       let i = 1e3;
@@ -423,6 +435,18 @@ export class TrpcService {
             `getHistoryMpArticles(${mpId}) stopped after current page`,
           );
           break;
+        }
+
+        if (repairingUnknownPublishTimes) {
+          const remainingUnknown = await this.prismaService.article.count({
+            where: { mpId, publishTime: 0 },
+          });
+          if (remainingUnknown === 0) {
+            this.logger.log(
+              `getHistoryMpArticles(${mpId}) repaired all article publication times`,
+            );
+            break;
+          }
         }
 
         if (hasHistory < 1) {

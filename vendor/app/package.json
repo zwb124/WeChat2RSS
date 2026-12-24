@@ -1,6 +1,6 @@
 {
   "name": "wechat2rss",
-  "version": "1.0.4",
+  "version": "1.0.3",
   "private": true,
   "description": "A self-hosted RSS service for WeChat Official Accounts.",
   "main": "index.js",

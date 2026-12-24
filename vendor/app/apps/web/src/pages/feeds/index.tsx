@@ -277,13 +277,15 @@ const Feeds = () => {
                   </Link>
                 </Tooltip>
                 <Divider orientation="vertical" />
-                {currentMpInfo.hasHistory === 1 && (
+                {(
                   <>
                     <Tooltip
                       content={
                         inProgressHistoryMp?.id === currentMpInfo.id
                           ? `正在获取第${inProgressHistoryMp.page}页...`
-                          : `历史文章需要分批次拉取，请耐心等候，频繁调用可能会导致一段时间内不可用`
+                          : currentMpInfo.hasHistory === 1
+                            ? `历史文章需要分批次拉取，请耐心等候，频繁调用可能会导致一段时间内不可用`
+                            : `重新核对已入库文章的发布时间；每页至少间隔5分钟，可随时停止`
                       }
                       color={
                         inProgressHistoryMp?.id === currentMpInfo.id
@@ -329,7 +331,9 @@ const Feeds = () => {
                       >
                         {inProgressHistoryMp?.id === currentMpInfo.id
                           ? `停止获取历史文章`
-                          : `获取历史文章`}
+                          : currentMpInfo.hasHistory === 1
+                          ? `获取历史文章`
+                          : `校正发布时间`}
                       </Link>
                     </Tooltip>
                     <Divider orientation="vertical" />

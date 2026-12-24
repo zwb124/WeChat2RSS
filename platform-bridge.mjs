@@ -516,36 +516,6 @@ async function getMpInfo(articleUrl, cookie, accountId) {
     cookie: cookieString(jar),
   };
 }
-function normalizePublishTime(value) {
-  if (value == null || value === '') return 0;
-  let timestamp;
-  if (typeof value === 'number' || /^\d+(?:\.\d+)?$/.test(String(value).trim())) {
-    timestamp = Number(value);
-  } else {
-    timestamp = Date.parse(String(value));
-    if (!Number.isFinite(timestamp)) return 0;
-  }
-  if (!Number.isFinite(timestamp) || timestamp <= 0) return 0;
-  if (timestamp >= 1e14) timestamp = Math.floor(timestamp / 1e6);
-  else if (timestamp >= 1e12) timestamp = Math.floor(timestamp / 1e3);
-  return Math.floor(timestamp);
-}
-function extractArticlePublishTime(mp, review, sub, group) {
-  const candidates = [
-    mp.time, mp.publishTime, mp.publish_time, mp.pubTime, mp.pub_time,
-    mp.createTime, mp.create_time, mp.timestamp, mp.updateTime,
-    review.publishTime, review.publish_time, review.pubTime, review.time,
-    review.createTime, review.create_time, review.timestamp,
-    sub.publishTime, sub.publish_time, sub.time, sub.createTime,
-    group.publishTime, group.publish_time, group.time, group.createTime,
-  ];
-  for (const candidate of candidates) {
-    const timestamp = normalizePublishTime(candidate);
-    if (timestamp > 0) return timestamp;
-  }
-  return 0;
-}
-
 async function getArticles(mpId, page, cookie, accountId) {
   const epoch = accountEpoch(accountId);
   const refreshed = await refreshAccountCookie(cookie, accountId, epoch);
@@ -589,7 +559,7 @@ async function getArticles(mpId, page, cookie, accountId) {
     }
     const prefix = mpId + '_';
     const token = (reviewId.startsWith(prefix) ? reviewId.slice(prefix.length) : reviewId.split('_').slice(-1)[0]).replace(/~/g, '_');
-    const publishTime = extractArticlePublishTime(data, data, data, data);
+    const publishTime = Number(data.updateTime || data.time || data.publishTime || 0);
     const articles = [{
       id: token,
       title: String(data.title || ''),
@@ -617,7 +587,8 @@ async function getArticles(mpId, page, cookie, accountId) {
       const reviewId = review.reviewId || sub.reviewId || '';
       if (!reviewId) continue;
       const token = String(mp.originalId || reviewId.split('_').slice(-1)[0] || '').replace(/~/g, '_');
-      const publishTime = extractArticlePublishTime(mp, review, sub, group);
+      let publishTime = Number(mp.time || review.createTime || group.createTime || 0);
+      if (publishTime > 1e12) publishTime = Math.floor(publishTime / 1000);
       articles.push({
         id: token,
         title: mp.title || review.title || '',
@@ -625,15 +596,6 @@ async function getArticles(mpId, page, cookie, accountId) {
         publishTime,
       });
     }
-  }
-  const missingPublishTimeCount = articles.filter((article) => !article.publishTime).length;
-  if (missingPublishTimeCount) {
-    loginDiagnostic('article_publish_time_summary', {
-      articleCount: articles.length,
-      missingPublishTimeCount,
-      mpInfoFields: Object.keys((data.reviews || [])[0]?.subReviews?.[0]?.review?.mpInfo || {}).sort(),
-      reviewFields: Object.keys((data.reviews || [])[0]?.subReviews?.[0]?.review || {}).sort(),
-    });
   }
   if (accountEpoch(accountId) !== epoch) throw accountSessionChangedError();
   rememberAccountCookie(accountId, jar, epoch);
