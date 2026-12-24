@@ -295,34 +295,33 @@ export class TrpcService {
     const articles = await this.getMpArticles(mpId, page);
 
     if (articles.length > 0) {
-      let results;
-      const { type } =
-        this.configService.get<ConfigurationType['database']>('database')!;
-      if (type === 'sqlite') {
-        // sqlite3 不支持 createMany
-        const inserts = articles.map(({ id, picUrl, publishTime, title }) =>
-          this.prismaService.article.upsert({
-            create: { id, mpId, picUrl, publishTime, title },
-            update: {
-              publishTime,
-              title,
-            },
-            where: { id },
-          }),
-        );
-        results = await this.prismaService.$transaction(inserts);
-      } else {
-        results = await (this.prismaService.article as any).createMany({
-          data: articles.map(({ id, picUrl, publishTime, title }) => ({
+      // Upsert on every database provider so existing records with an
+      // unknown publishTime can be repaired by the next successful refresh.
+      const inserts = articles.map(({ id, picUrl, publishTime, title }) => {
+        const normalizedPublishTime =
+          Number.isFinite(Number(publishTime)) && Number(publishTime) > 0
+            ? Math.floor(Number(publishTime))
+            : 0;
+        return this.prismaService.article.upsert({
+          create: {
             id,
             mpId,
-            picUrl,
-            publishTime,
-            title,
-          })),
-          skipDuplicates: true,
+            picUrl: picUrl || '',
+            publishTime: normalizedPublishTime,
+            title: title || '',
+          },
+          update: {
+            title: title || '',
+            picUrl: picUrl || '',
+            // Do not replace a valid stored date with an unknown upstream value.
+            ...(normalizedPublishTime > 0
+              ? { publishTime: normalizedPublishTime }
+              : {}),
+          },
+          where: { id },
         });
-      }
+      });
+      const results = await this.prismaService.$transaction(inserts);
 
       this.logger.debug(
         `refreshMpArticlesAndUpdateFeed create results: ${JSON.stringify(results)}`,
